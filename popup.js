@@ -99,7 +99,8 @@ $("quickProxySelect").addEventListener("change", async () => {
     country: chosen.country,
     countryName: chosen.countryName,
     city: chosen.city,
-    latencyMs: chosen.latencyMs
+    latencyMs: chosen.latencyMs,
+    rankScore: chosen.rankScore
   });
   if (res?.ok) {
     setMessage(`Selected ${chosen.protocol.toUpperCase()} ${chosen.host}:${chosen.port} (${chosen.country})`, "success");
@@ -108,6 +109,38 @@ $("quickProxySelect").addEventListener("change", async () => {
     setMessage(res?.error || "Failed to select proxy.", "error");
   }
 });
+
+// Switch to Top Ranked button (shown when on-connect rank check warns of degraded/missing proxy)
+if ($("switchTopRankedBtn")) {
+  $("switchTopRankedBtn").addEventListener("click", async () => {
+    const top = currentState?.scrapedProxies?.[0];
+    if (!top) {
+      $("findFastestBtn").click();
+      return;
+    }
+    $("switchTopRankedBtn").disabled = true;
+    try {
+      const res = await send("SELECT_PROXY", {
+        protocol: top.protocol,
+        host: top.host,
+        port: top.port,
+        country: top.country,
+        countryName: top.countryName,
+        city: top.city,
+        latencyMs: top.latencyMs,
+        rankScore: top.rankScore
+      });
+      if (res?.ok) {
+        setMessage(`Switched to top-ranked ${top.country} ${top.protocol.toUpperCase()} (${top.host}:${top.port})`, "success");
+        await updateState();
+      } else {
+        setMessage(res?.error || "Could not switch proxy.", "error");
+      }
+    } finally {
+      $("switchTopRankedBtn").disabled = false;
+    }
+  });
+}
 
 // Scrape & Find Fastest Button
 $("findFastestBtn").addEventListener("click", async () => {
@@ -357,6 +390,25 @@ async function updateState() {
     $("endpointMeta").textContent = metaParts.length ? metaParts.join(" · ") : "SOCKS5 & HTTPS only (plain HTTP blocked)";
     $("proxyProtocolBadge").textContent = (state.proxyProtocol || "socks5").toUpperCase();
     populateQuickProxyDropdown(state);
+  }
+
+  // On-Connect Rank Check Banner
+  const rankRow = $("rankCheckRow");
+  const rankText = $("rankCheckText");
+  const switchBtn = $("switchTopRankedBtn");
+  const rc = state.lastRankCheck;
+  if (rankRow && !isWarp && active && rc && rc.message && rc.status !== "skipped") {
+    rankRow.style.display = "flex";
+    rankText.textContent = rc.message;
+    if (rc.status === "missing" || rc.status === "degraded") {
+      rankRow.className = "rankCheckRow warn";
+      switchBtn.style.display = "inline-block";
+    } else {
+      rankRow.className = "rankCheckRow ok";
+      switchBtn.style.display = "none";
+    }
+  } else if (rankRow) {
+    rankRow.style.display = "none";
   }
 
   $("fallbackPolicyText").textContent =

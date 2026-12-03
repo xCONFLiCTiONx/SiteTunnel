@@ -99,6 +99,10 @@ const DEFAULT_SETTINGS = {
   webrtcProtection: true,
   autoConnect: false,
   autoDisconnectOnLastTabClose: true,
+  checkRankOnConnect: true,
+  autoSwitchOnLowRank: false,
+  proxyRankScore: null,
+  lastRankCheck: null,
   // Scraper preferences
   selectedRegions: [...DEFAULT_REGION_CODES],
   scraperProtocolFilter: "all", // "all" (socks5+https) | "socks5" | "https"
@@ -156,6 +160,10 @@ async function getSettings() {
     autoConnect: typeof stored.autoConnect === "boolean" ? stored.autoConnect : false,
     autoDisconnectOnLastTabClose:
       typeof stored.autoDisconnectOnLastTabClose === "boolean" ? stored.autoDisconnectOnLastTabClose : true,
+    checkRankOnConnect: typeof stored.checkRankOnConnect === "boolean" ? stored.checkRankOnConnect : true,
+    autoSwitchOnLowRank: Boolean(stored.autoSwitchOnLowRank),
+    proxyRankScore: Number.isFinite(Number(stored.proxyRankScore)) ? Number(stored.proxyRankScore) : null,
+    lastRankCheck: stored.lastRankCheck || null,
     selectedRegions: sanitizeRegions(stored.selectedRegions),
     scraperProtocolFilter: ["all", "socks5", "https"].includes(stored.scraperProtocolFilter)
       ? stored.scraperProtocolFilter
@@ -535,11 +543,98 @@ async function disableWebRtcLeakProtection() {
 
 // ---------- Connect / Disconnect Lifecycle ----------
 
+// Checks the selected proxy's current standing in the live feeds ONCE on connect (never polls continuously)
+async function checkProxyRankOnConnect(config) {
+  if (config.connectionMode !== "proxy" || config.checkRankOnConnect === false) {
+    return null;
+  }
+  const ep = getActiveEndpoint(config);
+  if (!ep.host || isLoopbackHost(ep.host)) return null;
+
+  try {
+    const scraped = await scrapeFreeProxies({
+      regions: config.selectedRegions,
+      protocolFilter: config.scraperProtocolFilter
+    });
+    if (!scraped || !Array.isArray(scraped.proxies) || scraped.proxies.length === 0) {
+      return {
+        status: "skipped",
+        message: "Live feeds temporarily unavailable during connect rank check.",
+        checkedAt: Date.now()
+      };
+    }
+
+    await chrome.storage.local.set({
+      scrapedProxies: scraped.proxies,
+      lastScrapedAt: scraped.scrapedAt
+    });
+
+    const targetId = `${ep.protocol}://${ep.host}:${ep.port}`;
+    const idx = scraped.proxies.findIndex((p) => p.id === targetId);
+    const prevRank = typeof config.proxyRankScore === "number" ? config.proxyRankScore : null;
+
+    if (idx === -1) {
+      return {
+        status: "missing",
+        previousRank: prevRank,
+        currentRank: null,
+        uptime: null,
+        position: null,
+        total: scraped.proxies.length,
+        topCandidate: scraped.proxies[0] || null,
+        message: "Proxy dropped off live feeds — consider switching to a fresher endpoint.",
+        checkedAt: Date.now()
+      };
+    }
+
+    const match = scraped.proxies[idx];
+    const currentRank = typeof match.rankScore === "number" ? match.rankScore : null;
+    const uptime = typeof match.uptime === "number" ? match.uptime : null;
+    const rankDropped =
+      (currentRank !== null && currentRank < 45) ||
+      (prevRank !== null && currentRank !== null && currentRank <= prevRank - 15) ||
+      (uptime !== null && uptime < 65);
+
+    if (rankDropped) {
+      const rankDiff = prevRank !== null && currentRank !== null ? ` (${prevRank} → ${currentRank})` : ` (score ${currentRank})`;
+      const upStr = uptime !== null ? `, ${uptime}% uptime` : "";
+      return {
+        status: "degraded",
+        previousRank: prevRank,
+        currentRank,
+        uptime,
+        position: idx + 1,
+        total: scraped.proxies.length,
+        topCandidate: scraped.proxies[0] || null,
+        message: `Proxy rank dropped${rankDiff}${upStr} — consider switching.`,
+        checkedAt: Date.now()
+      };
+    }
+
+    return {
+      status: "ok",
+      previousRank: prevRank,
+      currentRank,
+      uptime,
+      position: idx + 1,
+      total: scraped.proxies.length,
+      message: `Rank verified: #${idx + 1} of ${scraped.proxies.length} (score ${currentRank ?? "-"}${uptime !== null ? `, ${uptime}% uptime` : ""}).`,
+      checkedAt: Date.now()
+    };
+  } catch (_) {
+    return {
+      status: "skipped",
+      message: "Rank check skipped (feed timeout).",
+      checkedAt: Date.now()
+    };
+  }
+}
+
 async function connect(customConfig = null) {
   const stored = await getSettings();
   const config = Object.assign({}, stored, customConfig || {});
 
-  const ep = getActiveEndpoint(config);
+  let ep = getActiveEndpoint(config);
   if (!ep.host || !isValidProxyHost(ep.host)) {
     throw new Error(
       config.connectionMode === "warp"
@@ -549,6 +644,40 @@ async function connect(customConfig = null) {
   }
   if (!normalizeProtocol(ep.protocol)) {
     throw new Error("Only HTTPS and SOCKS5 proxies are permitted. Plain HTTP is blocked.");
+  }
+
+  // On-connect rank check (runs once per connect, never continuously)
+  let rankCheck = null;
+  if (config.connectionMode === "proxy" && config.checkRankOnConnect !== false) {
+    rankCheck = await checkProxyRankOnConnect(config);
+    if (
+      rankCheck &&
+      (rankCheck.status === "missing" || rankCheck.status === "degraded") &&
+      config.autoSwitchOnLowRank &&
+      rankCheck.topCandidate
+    ) {
+      const top = rankCheck.topCandidate;
+      config.proxyHost = top.host;
+      config.proxyPort = top.port;
+      config.proxyProtocol = top.protocol;
+      config.proxyCountry = top.country || "";
+      config.proxyCountryName = top.countryName || "";
+      config.proxyCity = top.city || "";
+      config.proxyLatencyMs = top.latencyMs ?? null;
+      config.proxyRankScore = top.rankScore ?? null;
+      ep = getActiveEndpoint(config);
+      rankCheck = {
+        ...rankCheck,
+        status: "auto_switched",
+        autoSwitchedTo: top.id,
+        message: `Auto-switched to top-ranked ${top.country} ${top.protocol.toUpperCase()} (${top.host}:${top.port}, score ${top.rankScore}).`
+      };
+    } else if (rankCheck && rankCheck.status === "ok" && typeof rankCheck.currentRank === "number") {
+      config.proxyRankScore = rankCheck.currentRank;
+    }
+    if (rankCheck && "topCandidate" in rankCheck) {
+      delete rankCheck.topCandidate;
+    }
   }
 
   const setting = await chrome.proxy.settings.get({ incognito: false });
@@ -604,6 +733,8 @@ async function connect(customConfig = null) {
     tabRouting: config.tabRouting,
     autoConnect: config.autoConnect,
     autoDisconnectOnLastTabClose: config.autoDisconnectOnLastTabClose,
+    proxyRankScore: config.proxyRankScore ?? null,
+    lastRankCheck: rankCheck,
     connectedAt: Date.now()
   });
 
@@ -614,7 +745,7 @@ async function connect(customConfig = null) {
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
   await updateAllTabIcons();
 
-  return { ok: true, config, bypassSync };
+  return { ok: true, config, bypassSync, rankCheck };
 }
 
 async function disconnect(reason = "manual") {
@@ -650,6 +781,7 @@ async function disconnect(reason = "manual") {
     await chrome.storage.local.set({
       active: false,
       connectedAt: null,
+      lastRankCheck: null,
       previousProxyConfig: null,
       hasPreviousProxyConfig: false
     });
@@ -1317,7 +1449,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           proxyCountry: message.country || "",
           proxyCountryName: message.countryName || "",
           proxyCity: message.city || "",
-          proxyLatencyMs: Number.isFinite(Number(message.latencyMs)) ? Number(message.latencyMs) : null
+          proxyLatencyMs: Number.isFinite(Number(message.latencyMs)) ? Number(message.latencyMs) : null,
+          proxyRankScore: Number.isFinite(Number(message.rankScore)) ? Number(message.rankScore) : null,
+          lastRankCheck: null
         });
 
         await refreshCachedSettings();
@@ -1403,6 +1537,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         if (typeof message.tabRouting === "boolean") {
           update.tabRouting = message.tabRouting;
+        }
+        if (typeof message.checkRankOnConnect === "boolean") {
+          update.checkRankOnConnect = message.checkRankOnConnect;
+        }
+        if (typeof message.autoSwitchOnLowRank === "boolean") {
+          update.autoSwitchOnLowRank = message.autoSwitchOnLowRank;
         }
 
         await chrome.storage.local.set(update);

@@ -213,6 +213,20 @@
                 <div class="small muted">Disables non-proxied UDP while connected so WebRTC cannot expose your real IP.</div>
               </div>
             </label>
+            <label class="toggleRow">
+              <input type="checkbox" id="checkRankOnConnectToggle" checked>
+              <div>
+                <strong>Check Proxy Ranking on Connect</strong>
+                <div class="small muted">Checks your selected proxy against the live feeds once every time you connect (never polls continuously) and warns if its rank dropped or it fell off the feeds.</div>
+              </div>
+            </label>
+            <label class="toggleRow">
+              <input type="checkbox" id="autoSwitchOnLowRankToggle">
+              <div>
+                <strong>Auto-Switch to Top Ranked Proxy if Degraded on Connect</strong>
+                <div class="small muted">When enabled, automatically switches to the highest-ranked fresh proxy during connect if your current proxy dropped in rank or fell off the live feeds.</div>
+              </div>
+            </label>
           </div>
 
           <div style="margin-top:14px;">

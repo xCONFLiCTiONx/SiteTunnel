@@ -11,6 +11,7 @@
   - **Manual Connect by Default**: Never auto-connects on browser startup or navigation unless you explicitly enable **Auto-Connect** in Settings.
   - **Auto-Disconnect on Last Tab Close**: Scans all open Chrome windows whenever a tab closes or navigates away. Stays connected while any listed tab remains open, and completely disconnects (plus clears the excluded IP) the moment the last listed tab closes.
   - **Fail-Closed Killswitch + WebRTC Leak Protection**: Routes failed proxy connections to discard port `127.0.0.1:9` instead of leaking direct, and sets Chrome's WebRTC policy to `disable_non_proxied_udp` while connected.
+  - **On-Connect Proxy Rank Check**: Once every time you connect (never polling continuously), checks your selected proxy against the live feeds and warns you (with a 1-click **Switch** button, or optional automatic switch in Settings) if its rank dropped, uptime fell below 65%, or it dropped off the live feeds.
 - **xPrivacyGuard & Cloudflare Exclude Auto-Sync**:
   - Automatically excludes **only the single active proxy IP (`/32`)** so Cloudflare Zero Trust / xPrivacyGuard does not double-tunnel your proxy traffic.
   - Switching proxies replaces the previous IP immediately; disconnecting removes it completely so stale IPs never accumulate.

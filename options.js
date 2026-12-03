@@ -175,7 +175,8 @@ function renderProxyTable(proxies, state) {
         country: p.country,
         countryName: p.countryName,
         city: p.city,
-        latencyMs: p.latencyMs
+        latencyMs: p.latencyMs,
+        rankScore: p.rankScore
       });
       if (res?.ok) {
         showToast(`Selected ${p.protocol.toUpperCase()} ${p.host}:${p.port}`, "success");
@@ -337,6 +338,8 @@ $("saveSafetyBtn").addEventListener("click", async () => {
     autoDisconnectOnLastTabClose: $("autoDisconnectToggle").checked,
     autoConnect: $("autoConnectToggle").checked,
     webrtcProtection: $("webrtcProtectionToggle").checked,
+    checkRankOnConnect: $("checkRankOnConnectToggle").checked,
+    autoSwitchOnLowRank: $("autoSwitchOnLowRankToggle").checked,
     fallbackPolicy: $("fallbackPolicySelect").value
   });
   if (res?.ok) {
@@ -479,6 +482,8 @@ async function loadState() {
   $("autoDisconnectToggle").checked = state.autoDisconnectOnLastTabClose !== false;
   $("autoConnectToggle").checked = Boolean(state.autoConnect);
   $("webrtcProtectionToggle").checked = Boolean(state.webrtcProtection);
+  $("checkRankOnConnectToggle").checked = state.checkRankOnConnect !== false;
+  $("autoSwitchOnLowRankToggle").checked = Boolean(state.autoSwitchOnLowRank);
   $("fallbackPolicySelect").value = state.fallbackPolicy || "fail-closed";
   if (document.activeElement !== $("siteList")) {
     $("siteList").value = (state.sites || []).join("\n");
