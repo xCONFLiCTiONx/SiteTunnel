@@ -1,15 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "SiteTunnel - Cloudflare Zero Trust & WARP Router",
-  "version": "1.0.0",
-  "description": "Route selected website traffic through Cloudflare Zero Trust / WARP Local Proxy on Windows without making WARP your entire system VPN.",
+  "name": "SiteTunnel - Tab-Scoped Secure Proxy Router",
+  "version": "2.0.0",
+  "description": "Route selected website tabs through scraped SOCKS5/HTTPS proxies or Cloudflare Local Proxy with strict include-only isolation, auto-disconnect, and xPrivacyGuard exclude sync.",
   "permissions": [
     "proxy",
     "storage",
     "alarms",
     "activeTab",
     "tabs",
-    "scripting",
     "offscreen",
     "privacy",
     "webRequest",
@@ -36,8 +35,7 @@
   "content_scripts": [
     {
       "matches": [
-        "<all_urls>",
-        "file:///*"
+        "<all_urls>"
       ],
       "js": [
         "renderIcon.js"
@@ -46,7 +44,8 @@
     }
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "minimum_chrome_version": "111"
 }

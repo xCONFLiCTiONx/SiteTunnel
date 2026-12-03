@@ -1,3 +1,4 @@
+Clear-Host
 $ErrorActionPreference = 'Stop'
 
 $SourceDir = $PSScriptRoot
@@ -23,4 +24,25 @@ if ($LASTEXITCODE -ge 8) {
     throw "robocopy failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Copied SiteTunnel to $TargetDir" -ForegroundColor Green
+$RequiredFiles = @(
+    'manifest.json',
+    'background.js',
+    'lib\regions.js',
+    'lib\scraper.js',
+    'lib\xprivacySync.js',
+    'popup.html',
+    'popup.js',
+    'popup.css',
+    'options.html',
+    'options.js',
+    'options.css'
+)
+
+foreach ($f in $RequiredFiles) {
+    $full = Join-Path $TargetDir $f
+    if (-not (Test-Path $full)) {
+        throw "Verification failed: missing $full"
+    }
+}
+
+Write-Host "SiteTunnel deployed and verified at $TargetDir" -ForegroundColor Green

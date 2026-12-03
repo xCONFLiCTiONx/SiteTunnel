@@ -1,27 +1,60 @@
+import {
+  DEFAULT_REGION_CODES,
+  REGION_CATALOG,
+  formatProxyDirective,
+  hostMatches,
+  isLoopbackHost,
+  isValidIpv4,
+  isValidProxyHost,
+  normalizeHost,
+  normalizeProtocol,
+  normalizeSites,
+  sanitizeRegions
+} from "./lib/regions.js";
+import { scrapeFreeProxies } from "./lib/scraper.js";
+import {
+  DEFAULT_LOCAL_SYNC_URL,
+  clearBypassIp,
+  syncBypassIp
+} from "./lib/xprivacySync.js";
+
 const ALARM_NAME = "sitetunnel-reapply";
 
+// Infrastructure hosts that must NEVER be proxied via a free proxy
+const INFRA_DIRECT_HOSTS = [
+  "cdn.jsdelivr.net",
+  "raw.githubusercontent.com",
+  "api.cloudflare.com"
+];
+
 // SVG Icon Paths (viewBox="0 0 16 16")
-const ICON_PATH_DEFAULT = "M5.5 13h4c.83 0 1.5-.67 1.5-1.5v-9A1.5 1.5 0 0 0 9.5 1h-4A1.5 1.5 0 0 0 4 2.5v9c0 .83.67 1.5 1.5 1.5m.65-8.85A.5.5 0 0 1 6.5 4h2a.5.5 0 1 1 0 1h-2a.5.5 0 0 1-.5-.5.5.5 0 0 1 .15-.35m0 4A.5.5 0 0 1 6.5 8h2a.5.5 0 1 1 0 1h-2a.5.5 0 0 1-.5-.5.5.5 0 0 1 .15-.35m0 2A.5.5 0 0 1 6.5 10h2a.5.5 0 1 1 0 1h-2a.5.5 0 0 1-.35-.85m7.82 4.17-1.5-4A.5.5 0 0 0 12 10v1.5A2.5 2.5 0 0 1 9.5 14h-4A2.5 2.5 0 0 1 3 11.5V10a.5.5 0 0 0-.47.32l-1.5 4q-.05.12-.03.24a.5.5 0 0 0 .5.44h12a.5.5 0 0 0 .41-.22.5.5 0 0 0 .06-.46";
-const ICON_PATH_CONNECTED = "M10 8h.5a.5.5 0 1 0 0-1H10V5.5A2.5 2.5 0 0 0 9.5 4h1a.5.5 0 1 0 0-1h-1a.5.5 0 0 0-.5.5v.01A2.5 2.5 0 0 0 7.5 3H7v-.5A1.5 1.5 0 0 1 8.5 1h3A1.5 1.5 0 0 1 13 2.5v6c0 .83-.67 1.5-1.5 1.5H10zm4 .41.97 2.93a.5.5 0 0 1-.07.45.5.5 0 0 1-.4.21h-3.25l-.33-.97V11h.58A2.5 2.5 0 0 0 14 8.5zm-4 3 .98 2.93a.5.5 0 0 1-.07.45.5.5 0 0 1-.4.21h-9a.5.5 0 0 1-.5-.42 1 1 0 0 1 .02-.24L2 11.42v.08A2.5 2.5 0 0 0 4.5 14h3a2.5 2.5 0 0 0 2.5-2.5zM7.5 13h-3A1.5 1.5 0 0 1 3 11.5v-6A1.5 1.5 0 0 1 4.5 4h3A1.5 1.5 0 0 1 9 5.5v6c0 .83-.67 1.5-1.5 1.5m-2-7a.5.5 0 1 0 0 1h1a.5.5 0 1 0 0-1zm0 4a.5.5 0 1 0 0 1h1a.5.5 0 1 0 0-1z";
+const ICON_PATH_DEFAULT =
+  "M5.5 13h4c.83 0 1.5-.67 1.5-1.5v-9A1.5 1.5 0 0 0 9.5 1h-4A1.5 1.5 0 0 0 4 2.5v9c0 .83.67 1.5 1.5 1.5m.65-8.85A.5.5 0 0 1 6.5 4h2a.5.5 0 1 1 0 1h-2a.5.5 0 0 1-.5-.5.5.5 0 0 1 .15-.35m0 4A.5.5 0 0 1 6.5 8h2a.5.5 0 1 1 0 1h-2a.5.5 0 0 1-.5-.5.5.5 0 0 1 .15-.35m0 2A.5.5 0 0 1 6.5 10h2a.5.5 0 1 1 0 1h-2a.5.5 0 0 1-.35-.85m7.82 4.17-1.5-4A.5.5 0 0 0 12 10v1.5A2.5 2.5 0 0 1 9.5 14h-4A2.5 2.5 0 0 1 3 11.5V10a.5.5 0 0 0-.47.32l-1.5 4q-.05.12-.03.24a.5.5 0 0 0 .5.44h12a.5.5 0 0 0 .41-.22.5.5 0 0 0 .06-.46";
+const ICON_PATH_CONNECTED =
+  "M10 8h.5a.5.5 0 1 0 0-1H10V5.5A2.5 2.5 0 0 0 9.5 4h1a.5.5 0 1 0 0-1h-1a.5.5 0 0 0-.5.5v.01A2.5 2.5 0 0 0 7.5 3H7v-.5A1.5 1.5 0 0 1 8.5 1h3A1.5 1.5 0 0 1 13 2.5v6c0 .83-.67 1.5-1.5 1.5H10zm4 .41.97 2.93a.5.5 0 0 1-.07.45.5.5 0 0 1-.4.21h-3.25l-.33-.97V11h.58A2.5 2.5 0 0 0 14 8.5zm-4 3 .98 2.93a.5.5 0 0 1-.07.45.5.5 0 0 1-.4.21h-9a.5.5 0 0 1-.5-.42 1 1 0 0 1 .02-.24L2 11.42v.08A2.5 2.5 0 0 0 4.5 14h3a2.5 2.5 0 0 0 2.5-2.5zM7.5 13h-3A1.5 1.5 0 0 1 3 11.5v-6A1.5 1.5 0 0 1 4.5 4h3A1.5 1.5 0 0 1 9 5.5v6c0 .83-.67 1.5-1.5 1.5m-2-7a.5.5 0 1 0 0 1h1a.5.5 0 1 0 0-1zm0 4a.5.5 0 1 0 0 1h1a.5.5 0 1 0 0-1z";
 
-let currentSystemIsDark = null;
 const imageBitmapCache = {};
+let currentSystemIsDark = true;
 
-try {
-  chrome.storage.local.get(["last_known_is_dark"], (res) => {
-    if (res && typeof res.last_known_is_dark === "boolean") {
-      currentSystemIsDark = res.last_known_is_dark;
-    }
-  });
-} catch (_) {}
+// Runtime caches (always backed by chrome.storage.session / chrome.storage.local)
+const routedTabUrls = new Map(); // tabId -> { url, site }
+const tabDiscoveredDomains = new Map(); // tabId -> Set<hostname>
+const nonRoutedTabHosts = new Map(); // tabId -> hostname
+let cachedSettings = null;
+let pacUpdateTimer = null;
+let currentBadgeStatus = "normal"; // "normal" | "connecting" | "down" | "leak"
+let proxyFailureStartTime = null;
+let proxyIsCurrentlyDown = false;
+let autoConnectInFlight = false;
+let disconnectInFlight = false;
+let benchmarkInFlight = false;
 
 function getRenderedImageData(isConnected, isDark) {
   const cacheKey = (isConnected ? "conn" : "def") + "_" + (isDark ? "dark" : "light");
-  if (imageBitmapCache[cacheKey]) {
-    return imageBitmapCache[cacheKey];
-  }
+  if (imageBitmapCache[cacheKey]) return imageBitmapCache[cacheKey];
+
   const pathString = isConnected ? ICON_PATH_CONNECTED : ICON_PATH_DEFAULT;
-  const iconColor = isConnected ? (isDark ? "#f6821f" : "#d96509") : (isDark ? "#FFFFFF" : "#000000");
+  const iconColor = isConnected ? (isDark ? "#F38020" : "#D96509") : (isDark ? "#F4F4F5" : "#18181B");
   const result = {};
 
   for (const size of [16, 32, 48, 128]) {
@@ -31,8 +64,7 @@ function getRenderedImageData(isConnected, isDark) {
     ctx.fillStyle = iconColor;
     ctx.save();
     ctx.scale(size / 16, size / 16);
-    const p = new Path2D(pathString);
-    ctx.fill(p);
+    ctx.fill(new Path2D(pathString));
     ctx.restore();
     result[size] = ctx.getImageData(0, 0, size, size);
   }
@@ -41,167 +73,109 @@ function getRenderedImageData(isConnected, isDark) {
   return result;
 }
 
-function normalizeHost(value) {
-  let host = String(value || "").trim().toLowerCase();
-  host = host.replace(/^https?:\/\//, "").split(/[/?#]/)[0].replace(/^\*?\./, "").replace(/\.$/, "").replace(/^www\./, "");
-  return host;
-}
+// ---------- Settings & Storage ----------
 
-function hostMatches(host, domain) {
-  return host === domain || host.endsWith("." + domain);
-}
-
-function isHostRouted(host, sites, mode) {
-  if (!host) return false;
-  host = normalizeHost(host);
-  if (!host) return false;
-  const sitesList = Array.isArray(sites) ? sites : [];
-  const matched = sitesList.some(domain => hostMatches(host, domain));
-  return mode === "include" ? matched : !matched;
-}
-
-function isUrlRouted(url, sites, mode) {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || !parsed.hostname.includes(".")) {
-      return false;
-    }
-    return isHostRouted(parsed.hostname, sites, mode);
-  } catch (_) {
-    return false;
-  }
-}
-
-// Whole-Tab Tunneling tracking structures
-const routedTabUrls = new Map(); // tabId -> normalized URL / hostname
-const tabDiscoveredDomains = new Map(); // tabId -> Set of discovered third-party hostnames
-let currentActiveTabId = null;
-let currentActiveTabIsRouted = false;
-let cachedSettings = null;
-let pacUpdateTimer = null;
-
-function getAllDiscoveredDomains() {
-  const all = new Set();
-  for (const domainSet of tabDiscoveredDomains.values()) {
-    if (domainSet && domainSet.size) {
-      for (const d of domainSet) {
-        all.add(d);
-      }
-    }
-  }
-  return Array.from(all);
-}
-
-async function checkActiveTabRouting(settings) {
-  try {
-    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const activeTab = tabs && tabs[0] ? tabs[0] : null;
-    if (!activeTab || !activeTab.id || !activeTab.url) {
-      currentActiveTabId = null;
-      currentActiveTabIsRouted = false;
-      return { isRouted: false, isExcluded: false };
-    }
-    currentActiveTabId = activeTab.id;
-
-    let parsed = null;
-    try { parsed = new URL(activeTab.url); } catch (_) {}
-    const isHttp = parsed && ["http:", "https:"].includes(parsed.protocol) && parsed.hostname && parsed.hostname.includes(".");
-    if (!isHttp) {
-      currentActiveTabIsRouted = false;
-      routedTabUrls.delete(activeTab.id);
-      return { isRouted: false, isExcluded: false };
-    }
-
-    const host = normalizeHost(parsed.hostname);
-    const sites = Array.isArray(settings.sites) ? settings.sites : [];
-    const matched = sites.some(domain => hostMatches(host, domain));
-    const mode = settings.mode === "include" ? "include" : "exclude";
-
-    const isRouted = mode === "include" ? matched : !matched;
-    const isExcluded = mode === "exclude" ? matched : false;
-
-    currentActiveTabIsRouted = isRouted;
-    if (isRouted) {
-      routedTabUrls.set(activeTab.id, activeTab.url);
-    } else {
-      routedTabUrls.delete(activeTab.id);
-    }
-    return { isRouted, isExcluded };
-  } catch (_) {
-    currentActiveTabIsRouted = false;
-    return { isRouted: false, isExcluded: false };
-  }
-}
-
-async function initTabTracking(settings) {
-  try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab && tab.id && tab.url) {
-        if (isUrlRouted(tab.url, settings.sites, settings.mode)) {
-          routedTabUrls.set(tab.id, tab.url);
-        }
-      }
-    }
-    await checkActiveTabRouting(settings);
-  } catch (_) {}
-}
-
-function schedulePacUpdate(delay = 250) {
-  if (pacUpdateTimer) clearTimeout(pacUpdateTimer);
-  pacUpdateTimer = setTimeout(async () => {
-    pacUpdateTimer = null;
-    try {
-      const stored = await getSettings();
-      if (stored.active) {
-        await applyProxySettings(stored);
-      }
-    } catch (err) {
-      console.warn("SiteTunnel: Failed to apply updated PAC for discovered domains:", err);
-    }
-  }, delay);
-}
-
-function normalizeSites(sites) {
-  const input = Array.isArray(sites) ? sites : [];
-  const out = [];
-  for (const raw of input) {
-    let host = normalizeHost(raw);
-    if (!host || host.length > 253 || !host.includes(".")) continue;
-    if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host)) continue;
-    if (!out.includes(host)) out.push(host);
-  }
-  return out;
-}
+const DEFAULT_SETTINGS = {
+  active: false,
+  // Primary connection profile: "proxy" (Free/Custom HTTPS or SOCKS5) | "warp" (Cloudflare WARP Local Proxy)
+  connectionMode: "proxy",
+  // Active remote proxy endpoint (STRICTLY socks5 or https — never plain http)
+  proxyHost: "",
+  proxyPort: 1080,
+  proxyProtocol: "socks5",
+  proxyCountry: "",
+  proxyCountryName: "",
+  proxyCity: "",
+  proxyLatencyMs: null,
+  // Optional Cloudflare WARP Local Proxy settings
+  warpHost: "127.0.0.1",
+  warpPort: 40000,
+  warpProtocol: "socks5",
+  // Routing & safety defaults (Include-only, no auto-connect, auto-disconnect on last tab close)
+  mode: "include",
+  sites: [],
+  tabRouting: true,
+  fallbackPolicy: "fail-closed",
+  webrtcProtection: true,
+  autoConnect: false,
+  autoDisconnectOnLastTabClose: true,
+  // Scraper preferences
+  selectedRegions: [...DEFAULT_REGION_CODES],
+  scraperProtocolFilter: "all", // "all" (socks5+https) | "socks5" | "https"
+  scrapedProxies: [],
+  lastScrapedAt: null,
+  // Per-site learned subresource cache (ONLY activated while a tab for that site is open)
+  siteLearnedDomains: {},
+  // xPrivacyGuard exclude IP sync
+  xpgLocalSyncEnabled: true,
+  xpgLocalSyncUrl: DEFAULT_LOCAL_SYNC_URL,
+  xpgLocalSyncToken: "",
+  cfSyncEnabled: false,
+  cfAccountId: "",
+  cfApiToken: "",
+  lastSyncedBypassIp: "",
+  lastBypassSyncStatus: null,
+  // Metadata
+  connectedAt: null,
+  lastTestResult: null,
+  previousProxyConfig: null,
+  hasPreviousProxyConfig: false
+};
 
 async function getSettings() {
-  const stored = await chrome.storage.local.get([
-    "active",
-    "warpHost",
-    "warpPort",
-    "warpProtocol",
-    "fallbackPolicy",
-    "sites",
-    "mode",
-    "webrtcProtection",
-    "tabRouting",
-    "connectedAt",
-    "lastTestResult",
-    "previousProxyConfig",
-    "hasPreviousProxyConfig"
-  ]);
+  const stored = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
+  const proxyProto = normalizeProtocol(stored.proxyProtocol) || "socks5";
+  const warpProto = normalizeProtocol(stored.warpProtocol) || "socks5";
+  const connMode = stored.connectionMode === "warp" ? "warp" : "proxy";
+  const routeMode = stored.mode === "exclude" ? "exclude" : "include"; // Default: include
 
   return {
     active: Boolean(stored.active),
-    warpHost: (typeof stored.warpHost === "string" && stored.warpHost.trim()) ? stored.warpHost.trim() : "127.0.0.1",
-    warpPort: Number.isInteger(Number(stored.warpPort)) && Number(stored.warpPort) >= 1 && Number(stored.warpPort) <= 65535 ? Number(stored.warpPort) : 40000,
-    warpProtocol: ["socks5", "http", "auto"].includes(stored.warpProtocol) ? stored.warpProtocol : "socks5",
-    fallbackPolicy: ["fail-closed", "direct"].includes(stored.fallbackPolicy) ? stored.fallbackPolicy : "fail-closed",
-    sites: Array.isArray(stored.sites) ? normalizeSites(stored.sites) : [],
-    mode: stored.mode === "include" ? "include" : "exclude",
-    webrtcProtection: typeof stored.webrtcProtection === "boolean" ? stored.webrtcProtection : true,
+    connectionMode: connMode,
+    proxyHost: typeof stored.proxyHost === "string" ? stored.proxyHost.trim() : "",
+    proxyPort:
+      Number.isInteger(Number(stored.proxyPort)) && Number(stored.proxyPort) >= 1 && Number(stored.proxyPort) <= 65535
+        ? Number(stored.proxyPort)
+        : 1080,
+    proxyProtocol: proxyProto,
+    proxyCountry: typeof stored.proxyCountry === "string" ? stored.proxyCountry : "",
+    proxyCountryName: typeof stored.proxyCountryName === "string" ? stored.proxyCountryName : "",
+    proxyCity: typeof stored.proxyCity === "string" ? stored.proxyCity : "",
+    proxyLatencyMs: Number.isFinite(Number(stored.proxyLatencyMs)) ? Number(stored.proxyLatencyMs) : null,
+    warpHost: typeof stored.warpHost === "string" && stored.warpHost.trim() ? stored.warpHost.trim() : "127.0.0.1",
+    warpPort:
+      Number.isInteger(Number(stored.warpPort)) && Number(stored.warpPort) >= 1 && Number(stored.warpPort) <= 65535
+        ? Number(stored.warpPort)
+        : 40000,
+    warpProtocol: warpProto,
+    mode: routeMode,
+    sites: normalizeSites(stored.sites || []),
     tabRouting: typeof stored.tabRouting === "boolean" ? stored.tabRouting : true,
+    fallbackPolicy: stored.fallbackPolicy === "direct" ? "direct" : "fail-closed",
+    webrtcProtection: typeof stored.webrtcProtection === "boolean" ? stored.webrtcProtection : true,
+    autoConnect: typeof stored.autoConnect === "boolean" ? stored.autoConnect : false,
+    autoDisconnectOnLastTabClose:
+      typeof stored.autoDisconnectOnLastTabClose === "boolean" ? stored.autoDisconnectOnLastTabClose : true,
+    selectedRegions: sanitizeRegions(stored.selectedRegions),
+    scraperProtocolFilter: ["all", "socks5", "https"].includes(stored.scraperProtocolFilter)
+      ? stored.scraperProtocolFilter
+      : "all",
+    scrapedProxies: Array.isArray(stored.scrapedProxies) ? stored.scrapedProxies : [],
+    lastScrapedAt: stored.lastScrapedAt || null,
+    siteLearnedDomains:
+      stored.siteLearnedDomains && typeof stored.siteLearnedDomains === "object" ? stored.siteLearnedDomains : {},
+    xpgLocalSyncEnabled:
+      typeof stored.xpgLocalSyncEnabled === "boolean" ? stored.xpgLocalSyncEnabled : true,
+    xpgLocalSyncUrl:
+      typeof stored.xpgLocalSyncUrl === "string" && stored.xpgLocalSyncUrl.trim()
+        ? stored.xpgLocalSyncUrl.trim()
+        : DEFAULT_LOCAL_SYNC_URL,
+    xpgLocalSyncToken: typeof stored.xpgLocalSyncToken === "string" ? stored.xpgLocalSyncToken : "",
+    cfSyncEnabled: Boolean(stored.cfSyncEnabled),
+    cfAccountId: typeof stored.cfAccountId === "string" ? stored.cfAccountId : "",
+    cfApiToken: typeof stored.cfApiToken === "string" ? stored.cfApiToken : "",
+    lastSyncedBypassIp: typeof stored.lastSyncedBypassIp === "string" ? stored.lastSyncedBypassIp : "",
+    lastBypassSyncStatus: stored.lastBypassSyncStatus || null,
     connectedAt: stored.connectedAt || null,
     lastTestResult: stored.lastTestResult || null,
     previousProxyConfig: stored.previousProxyConfig || null,
@@ -216,466 +190,305 @@ async function refreshCachedSettings() {
   return cachedSettings;
 }
 
-// Builds the PAC script targeting Cloudflare Zero Trust / WARP Local Proxy
+function getActiveEndpoint(config) {
+  if (config.connectionMode === "warp") {
+    return {
+      mode: "warp",
+      protocol: normalizeProtocol(config.warpProtocol) || "socks5",
+      host: config.warpHost || "127.0.0.1",
+      port: config.warpPort || 40000,
+      label: `Cloudflare WARP (${config.warpHost || "127.0.0.1"}:${config.warpPort || 40000})`
+    };
+  }
+  return {
+    mode: "proxy",
+    protocol: normalizeProtocol(config.proxyProtocol) || "socks5",
+    host: config.proxyHost || "",
+    port: config.proxyPort || 1080,
+    country: config.proxyCountry || "",
+    label: config.proxyHost
+      ? `${(config.proxyProtocol || "socks5").toUpperCase()} ${config.proxyHost}:${config.proxyPort}`
+      : "No proxy selected"
+  };
+}
+
+// ---------- Session State Persistence (MV3 SW-safe) ----------
+
+async function getSessionFlags() {
+  try {
+    const s = await chrome.storage.session.get([
+      "hadRoutedTabSinceConnect",
+      "tabDiscoveredDomainsObj"
+    ]);
+    return {
+      hadRoutedTabSinceConnect: Boolean(s.hadRoutedTabSinceConnect),
+      tabDiscoveredDomainsObj:
+        s.tabDiscoveredDomainsObj && typeof s.tabDiscoveredDomainsObj === "object"
+          ? s.tabDiscoveredDomainsObj
+          : {}
+    };
+  } catch (_) {
+    return { hadRoutedTabSinceConnect: false, tabDiscoveredDomainsObj: {} };
+  }
+}
+
+async function setHadRoutedTab(value) {
+  try {
+    await chrome.storage.session.set({ hadRoutedTabSinceConnect: Boolean(value) });
+  } catch (_) {}
+}
+
+async function persistTabDiscoveredDomains() {
+  try {
+    const obj = {};
+    for (const [tabId, set] of tabDiscoveredDomains.entries()) {
+      if (set && set.size > 0) {
+        obj[String(tabId)] = Array.from(set).slice(0, 80);
+      }
+    }
+    await chrome.storage.session.set({ tabDiscoveredDomainsObj: obj });
+  } catch (_) {}
+}
+
+async function hydrateSessionDomains() {
+  const { tabDiscoveredDomainsObj } = await getSessionFlags();
+  tabDiscoveredDomains.clear();
+  for (const [k, list] of Object.entries(tabDiscoveredDomainsObj)) {
+    const tabId = Number(k);
+    if (Number.isInteger(tabId) && Array.isArray(list)) {
+      tabDiscoveredDomains.set(tabId, new Set(list));
+    }
+  }
+}
+
+// ---------- Domain & Tab Matching ----------
+
+function getMatchedSite(host, sites) {
+  if (!host) return null;
+  const h = normalizeHost(host);
+  if (!h) return null;
+  const list = Array.isArray(sites) ? sites : [];
+  for (const domain of list) {
+    if (hostMatches(h, domain)) return domain;
+  }
+  return null;
+}
+
+function isUrlRouted(url, sites, mode) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || !parsed.hostname.includes(".")) {
+      return false;
+    }
+    const matched = Boolean(getMatchedSite(parsed.hostname, sites));
+    return mode === "include" ? matched : !matched;
+  } catch (_) {
+    return false;
+  }
+}
+
+function getMatchedSiteForUrl(url, sites) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || !parsed.hostname.includes(".")) {
+      return null;
+    }
+    return getMatchedSite(parsed.hostname, sites);
+  } catch (_) {
+    return null;
+  }
+}
+
+function isProtectedNonRoutedHost(host, sites) {
+  if (!host) return true;
+  if (isLoopbackHost(host) || host.endsWith(".local")) return true;
+  if (INFRA_DIRECT_HOSTS.some((d) => hostMatches(host, d))) return true;
+  // Never add a host that is the primary domain of another open NON-routed tab
+  for (const otherHost of nonRoutedTabHosts.values()) {
+    if (otherHost && hostMatches(host, otherHost) && !getMatchedSite(host, sites)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Re-scans ALL open Chrome tabs across ALL windows so tab counts & isolation are 100% accurate
+ * even after MV3 service worker restarts.
+ */
+async function syncOpenTabsState(settings) {
+  const allTabs = await chrome.tabs.query({});
+  const activeTabIds = new Set();
+  routedTabUrls.clear();
+  nonRoutedTabHosts.clear();
+
+  for (const tab of allTabs) {
+    if (!tab || typeof tab.id !== "number" || tab.id < 0) continue;
+    activeTabIds.add(tab.id);
+    if (!tab.url) continue;
+
+    let parsed = null;
+    try {
+      parsed = new URL(tab.url);
+    } catch (_) {}
+    if (!parsed || !["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) continue;
+
+    const host = normalizeHost(parsed.hostname);
+    if (!host) continue;
+
+    const matchedSite = getMatchedSite(host, settings.sites);
+    const routed = settings.mode === "include" ? Boolean(matchedSite) : !matchedSite;
+
+    if (routed) {
+      routedTabUrls.set(tab.id, { url: tab.url, site: matchedSite || host });
+    } else {
+      nonRoutedTabHosts.set(tab.id, host);
+    }
+  }
+
+  // Purge discovered subresource domains for closed or non-routed tabs
+  for (const tabId of Array.from(tabDiscoveredDomains.keys())) {
+    if (!activeTabIds.has(tabId) || !routedTabUrls.has(tabId)) {
+      tabDiscoveredDomains.delete(tabId);
+    }
+  }
+  await persistTabDiscoveredDomains();
+
+  if (settings.active && routedTabUrls.size > 0) {
+    await setHadRoutedTab(true);
+  }
+
+  return {
+    routedTabCount: routedTabUrls.size,
+    openSites: Array.from(new Set(Array.from(routedTabUrls.values()).map((v) => v.site)))
+  };
+}
+
+function getActiveTabSubresourceDomains(settings) {
+  if (!settings.tabRouting || settings.mode !== "include") return [];
+  if (routedTabUrls.size === 0) return [];
+
+  const combined = new Set();
+
+  // 1. Live subresources discovered in currently open routed tabs
+  for (const [tabId, domainSet] of tabDiscoveredDomains.entries()) {
+    if (!routedTabUrls.has(tabId) || !domainSet) continue;
+    for (const d of domainSet) {
+      if (!isProtectedNonRoutedHost(d, settings.sites)) {
+        combined.add(d);
+      }
+    }
+  }
+
+  // 2. Previously learned subresources ONLY for listed sites that are CURRENTLY open in a tab
+  const learnedMap = settings.siteLearnedDomains || {};
+  for (const info of routedTabUrls.values()) {
+    const learned = learnedMap[info.site];
+    if (Array.isArray(learned)) {
+      for (const d of learned) {
+        if (!isProtectedNonRoutedHost(d, settings.sites)) {
+          combined.add(d);
+        }
+      }
+    }
+  }
+
+  return Array.from(combined);
+}
+
+// ---------- PAC Script Builder (STRICT: NO global active-tab leak, NO plain HTTP) ----------
+
 function buildPacScript(config, options = {}) {
-  let activeTabIsRouted = false;
-  let activeTabIsExcluded = false;
-  let dynamicDomains = [];
-  let includeTestTrace = false;
+  const includeTestTrace = Boolean(options.includeTestTrace);
+  const customEndpoint = options.customEndpoint || null;
+  const dynamicDomains = Array.isArray(options.dynamicDomains) ? options.dynamicDomains : [];
 
-  if (typeof options === "boolean") {
-    includeTestTrace = options;
-  } else if (options && typeof options === "object") {
-    activeTabIsRouted = Boolean(options.activeTabIsRouted);
-    activeTabIsExcluded = Boolean(options.activeTabIsExcluded);
-    dynamicDomains = Array.isArray(options.dynamicDomains) ? options.dynamicDomains : [];
-    includeTestTrace = Boolean(options.includeTestTrace);
-  }
+  const ep = customEndpoint || getActiveEndpoint(config);
+  const proxyDirective = formatProxyDirective(ep.protocol, ep.host, ep.port);
 
-  const host = config.warpHost || "127.0.0.1";
-  const port = config.warpPort || 40000;
-  const protocol = config.warpProtocol || "socks5";
-  const fallbackPolicy = config.fallbackPolicy || "fail-closed";
-  const mode = config.mode === "include" ? "include" : "exclude";
-  const tabRouting = config.tabRouting !== false; // default true
-
-  const baseSites = normalizeSites(config.sites || []);
-  const extraSites = mode === "include" ? normalizeSites(dynamicDomains || []) : [];
-  const allSites = Array.from(new Set([...baseSites, ...extraSites]));
-
-  let proxyDirective = "";
-  if (protocol === "http") {
-    proxyDirective = "PROXY " + host + ":" + port;
-  } else if (protocol === "auto") {
-    proxyDirective = "SOCKS5 " + host + ":" + port + "; SOCKS " + host + ":" + port + "; PROXY " + host + ":" + port;
-  } else {
-    // SOCKS5 default
-    proxyDirective = "SOCKS5 " + host + ":" + port + "; SOCKS " + host + ":" + port;
-  }
-
-  // Routing return string with user-configured fallback policy:
-  // - "fail-closed": If local WARP proxy drops, traffic fails closed (port 9 discard) instead of leaking direct
-  // - "direct": Falls back to DIRECT if local WARP proxy drops
-  const routedReturn = fallbackPolicy === "fail-closed"
-    ? proxyDirective + "; PROXY 127.0.0.1:9"
-    : proxyDirective + "; DIRECT";
-
+  const fallbackPolicy = config.fallbackPolicy === "direct" ? "direct" : "fail-closed";
+  const routedReturn =
+    fallbackPolicy === "fail-closed"
+      ? `${proxyDirective}; PROXY 127.0.0.1:9`
+      : `${proxyDirective}; DIRECT`;
   const unroutedReturn = "DIRECT";
+
+  // Diagnostic-only PAC (used for benchmarking/testing a single proxy without affecting other tabs)
+  if (includeTestTrace) {
+    return (
+      "function FindProxyForURL(url, host) {\n" +
+      "  if (!host) return 'DIRECT';\n" +
+      "  host = String(host).toLowerCase();\n" +
+      "  if (host === 'www.cloudflare.com' || host === 'cloudflare.com') {\n" +
+      `    return ${JSON.stringify(proxyDirective + "; PROXY 127.0.0.1:9")};\n` +
+      "  }\n" +
+      "  return 'DIRECT';\n" +
+      "}"
+    );
+  }
+
+  const mode = config.mode === "exclude" ? "exclude" : "include";
+  const baseSites = normalizeSites(config.sites || []);
+  const extraSites = mode === "include" ? normalizeSites(dynamicDomains) : [];
+  const allSites = Array.from(new Set([...baseSites, ...extraSites]));
 
   let script = "function FindProxyForURL(url, host) {\n";
   script += "  if (!host) return 'DIRECT';\n";
   script += "  host = String(host).toLowerCase();\n";
   script += "  if (host.length > 0 && host.charAt(host.length - 1) === '.') host = host.substring(0, host.length - 1);\n\n";
 
-  // Prevent proxying localhost / loopback addresses
-  script += "  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || (host.length > 6 && host.indexOf('.local', host.length - 6) !== -1)) return 'DIRECT';\n\n";
+  // Always keep localhost, private LAN, and extension infrastructure direct
+  script +=
+    "  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || " +
+    "host.indexOf('192.168.') === 0 || host.indexOf('10.') === 0 || " +
+    "(host.length > 6 && host.indexOf('.local', host.length - 6) !== -1)) return 'DIRECT';\n";
 
-  // When running diagnostic test, route Cloudflare trace endpoint through proxy
-  if (includeTestTrace) {
-    script += "  if (host === 'www.cloudflare.com' || host === 'cloudflare.com') return " + JSON.stringify(proxyDirective + "; DIRECT") + ";\n\n";
+  // Never route proxy list feeds or Cloudflare API through a free proxy
+  script += `  var infra = ${JSON.stringify(INFRA_DIRECT_HOSTS)};\n`;
+  script += "  for (var k = 0; k < infra.length; k++) {\n";
+  script += "    if (host === infra[k] || host.indexOf('.' + infra[k], host.length - infra[k].length - 1) !== -1) return 'DIRECT';\n";
+  script += "  }\n\n";
+
+  // In Include-Only mode, if no domains are listed, everything stays DIRECT
+  if (mode === "include" && allSites.length === 0) {
+    script += "  return 'DIRECT';\n}";
+    return script;
   }
 
-  // Whole-Tab Tunneling / Whole-Tab Bypass for focused tab
-  if (tabRouting) {
-    if (activeTabIsRouted) {
-      script += "  // Whole-Tab Tunnel Active: Current focused tab is routed via Cloudflare Zero Trust\n";
-      script += "  return " + JSON.stringify(routedReturn) + ";\n";
-      script += "}";
-      return script;
-    }
-    if (activeTabIsExcluded) {
-      script += "  // Whole-Tab Bypass Active: Current focused tab is configured to bypass proxy\n";
-      script += "  return " + JSON.stringify(unroutedReturn) + ";\n";
-      script += "}";
-      return script;
-    }
-  }
-
-  script += "  var sites = " + JSON.stringify(allSites) + ";\n";
+  script += `  var sites = ${JSON.stringify(allSites)};\n`;
   script += "  var matched = false;\n";
   script += "  for (var i = 0; i < sites.length; i++) {\n";
   script += "    var s = sites[i];\n";
-  script += "    if (host === s || host === 'www.' + s || (host.length > s.length && host.indexOf('.' + s, host.length - s.length - 1) !== -1)) {\n";
+  script +=
+    "    if (host === s || host === 'www.' + s || (host.length > s.length && host.indexOf('.' + s, host.length - s.length - 1) !== -1)) {\n";
   script += "      matched = true;\n";
   script += "      break;\n";
   script += "    }\n";
   script += "  }\n\n";
 
   if (mode === "include") {
-    script += "  return matched ? " + JSON.stringify(routedReturn) + " : " + JSON.stringify(unroutedReturn) + ";\n";
+    script += `  return matched ? ${JSON.stringify(routedReturn)} : ${JSON.stringify(unroutedReturn)};\n`;
   } else {
-    script += "  return matched ? " + JSON.stringify(unroutedReturn) + " : " + JSON.stringify(routedReturn) + ";\n";
+    script += `  return matched ? ${JSON.stringify(unroutedReturn)} : ${JSON.stringify(routedReturn)};\n`;
   }
   script += "}";
-
   return script;
-}
-
-function getTabProxyRoute(tabUrl, settings) {
-  if (!settings || !settings.active) {
-    return { isConnected: false, title: "SiteTunnel: Disconnected" };
-  }
-  if (!tabUrl) {
-    return { isConnected: false, title: "SiteTunnel: Direct" };
-  }
-  let parsed;
-  try { parsed = new URL(tabUrl); } catch (_) {
-    return { isConnected: false, title: "SiteTunnel: Direct" };
-  }
-  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || !parsed.hostname.includes(".")) {
-    return { isConnected: false, title: "SiteTunnel: Direct" };
-  }
-  const host = normalizeHost(parsed.hostname);
-  if (!host) {
-    return { isConnected: false, title: "SiteTunnel: Direct" };
-  }
-
-  const sites = Array.isArray(settings.sites) ? settings.sites : [];
-  const matched = sites.some(domain => hostMatches(host, domain));
-  const mode = settings.mode === "include" ? "include" : "exclude";
-  const usesProxy = mode === "include" ? matched : !matched;
-
-  if (usesProxy) {
-    const ep = (settings.warpHost || "127.0.0.1") + ":" + (settings.warpPort || 40000);
-    const modeDesc = settings.tabRouting !== false ? "Whole-Tab Tunnel Active" : "Domain Routed";
-    return {
-      isConnected: true,
-      title: "SiteTunnel: " + modeDesc + " via WARP (" + ep + ")"
-    };
-  }
-  return {
-    isConnected: false,
-    title: "SiteTunnel: Direct (" + host + " bypassed)"
-  };
-}
-
-function safeActionSetIcon(details) {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.action || !chrome.action.setIcon) return resolve(false);
-      chrome.action.setIcon(details, () => {
-        // Explicitly inspect chrome.runtime.lastError to mark it as handled by the extension
-        const err = chrome.runtime.lastError;
-        resolve(!err);
-      });
-    } catch (_) {
-      resolve(false);
-    }
-  });
-}
-
-function safeActionSetTitle(details) {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.action || !chrome.action.setTitle) return resolve(false);
-      chrome.action.setTitle(details, () => {
-        const err = chrome.runtime.lastError;
-        resolve(!err);
-      });
-    } catch (_) {
-      resolve(false);
-    }
-  });
-}
-
-function safeGetTab(tabId) {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.tabs || !chrome.tabs.get) return resolve(null);
-      chrome.tabs.get(tabId, (tab) => {
-        const err = chrome.runtime.lastError;
-        if (err || !tab) {
-          resolve(null);
-        } else {
-          resolve(tab);
-        }
-      });
-    } catch (_) {
-      resolve(null);
-    }
-  });
-}
-
-function safeGetActiveTab() {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.tabs || !chrome.tabs.query) return resolve(null);
-      chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
-        const err = chrome.runtime.lastError;
-        if (err || !tabs || !tabs.length) {
-          resolve(null);
-        } else {
-          resolve(tabs[0]);
-        }
-      });
-    } catch (_) {
-      resolve(null);
-    }
-  });
-}
-
-async function checkTabSupposedToBeRouted(tabId, url, settings) {
-  if (!settings || !settings.active) return false;
-
-  // 1. If Whole-Tab Tunneling has registered this tab
-  if (settings.tabRouting !== false && tabId != null && tabId >= 0 && routedTabUrls.has(tabId)) {
-    return true;
-  }
-
-  // 2. If Whole-Tab Tunneling has the active tab routed
-  if (settings.tabRouting !== false && tabId != null && tabId === currentActiveTabId && currentActiveTabIsRouted) {
-    return true;
-  }
-
-  // 3. If URL is directly routed by include/exclude rules
-  if (url && isUrlRouted(url, settings.sites, settings.mode)) {
-    return true;
-  }
-
-  // 4. If URL was not provided, inspect tab
-  if (tabId != null && tabId >= 0 && !url) {
-    const tab = await safeGetTab(tabId);
-    if (tab && tab.url && isUrlRouted(tab.url, settings.sites, settings.mode)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function isNetworkFailureError(err) {
-  if (!err) return false;
-  const e = String(err).toUpperCase();
-  return (
-    e.includes("ERR_PROXY_CONNECTION_FAILED") ||
-    e.includes("ERR_SOCKS_CONNECTION_FAILED") ||
-    e.includes("ERR_SOCKS_CONNECTION_HOST_UNREACHABLE") ||
-    e.includes("ERR_PROXY_CONNECTION_RESET") ||
-    e.includes("ERR_TUNNEL_CONNECTION_FAILED") ||
-    e.includes("ERR_CONNECTION_REFUSED") ||
-    e.includes("ERR_CONNECTION_RESET") ||
-    e.includes("ERR_CONNECTION_TIMED_OUT") ||
-    e.includes("ERR_TIMED_OUT") ||
-    e.includes("ERR_CONNECTION_CLOSED") ||
-    e.includes("ERR_NAME_NOT_RESOLVED") ||
-    e.includes("ERR_MANDATORY_PROXY_CONFIGURATION_FAILED") ||
-    e.includes("ERR_ADDRESS_UNREACHABLE") ||
-    e.includes("ERR_INTERNET_DISCONNECTED")
-  );
-}
-
-function friendlyError(err) {
-  if (!err) return "Connection dropped";
-  const e = String(err);
-  if (e.includes("ERR_PROXY_CONNECTION_FAILED") || e.includes("ERR_CONNECTION_REFUSED")) {
-    return "WARP proxy listener unreachable";
-  }
-  if (e.includes("ERR_SOCKS_CONNECTION_FAILED")) {
-    return "SOCKS5 proxy handshake failed";
-  }
-  if (e.includes("ERR_CONNECTION_TIMED_OUT") || e.includes("ERR_TIMED_OUT")) {
-    return "Proxy connection timed out";
-  }
-  if (e.includes("ERR_NAME_NOT_RESOLVED")) {
-    return "DNS resolution over proxy failed";
-  }
-  return e.replace(/^net::/, "");
-}
-
-let currentBadgeStatus = "normal"; // "normal" | "connecting" | "down" | "leak"
-let proxyFailureStartTime = null;
-let proxyFailureTimer = null;
-let proxyIsCurrentlyDown = false;
-let lastLeakAlertTime = 0;
-
-async function setExtensionBadge(status) {
-  if (!chrome.action) return;
-  currentBadgeStatus = status;
-  try {
-    if (status === "leak") {
-      await chrome.action.setBadgeText({ text: "LEAK" });
-      await chrome.action.setBadgeBackgroundColor({ color: "#DC2626" });
-      await safeActionSetTitle({ title: "SiteTunnel WARNING: Traffic is leaking direct or proxy hijacked!" });
-    } else if (status === "down") {
-      await chrome.action.setBadgeText({ text: "ERR" });
-      await chrome.action.setBadgeBackgroundColor({ color: "#EF4444" });
-      await safeActionSetTitle({ title: "SiteTunnel ALERT: WARP proxy unreachable for 30s+ (Traffic blocked by fail-safe)" });
-    } else if (status === "connecting") {
-      await chrome.action.setBadgeText({ text: "!" });
-      await chrome.action.setBadgeBackgroundColor({ color: "#F59E0B" });
-      await safeActionSetTitle({ title: "SiteTunnel: Connecting to WARP (Traffic safely blocked by fail-safe)" });
-    } else {
-      await chrome.action.setBadgeText({ text: "" });
-    }
-  } catch (_) {}
-}
-
-async function handleProxyRecovered() {
-  if (proxyFailureStartTime !== null || proxyIsCurrentlyDown || currentBadgeStatus !== "normal") {
-    proxyFailureStartTime = null;
-    proxyIsCurrentlyDown = false;
-    if (proxyFailureTimer) {
-      clearTimeout(proxyFailureTimer);
-      proxyFailureTimer = null;
-    }
-    await setExtensionBadge("normal");
-    const stored = cachedSettings || await getSettings();
-    await updateAllTabIcons();
-  }
-}
-
-async function handleTrafficLeak({ title, message, domain, tabId, reason }) {
-  const settings = cachedSettings || await getSettings();
-  if (!settings.active) return;
-
-  await setExtensionBadge("leak");
-
-  const now = Date.now();
-  if (now - lastLeakAlertTime < 10000) return;
-  lastLeakAlertTime = now;
-}
-
-async function handleConnectionFailure({ domain, tabId, error, type = "request" }) {
-  const settings = cachedSettings || await getSettings();
-  if (!settings.active) return;
-
-  const ep = (settings.warpHost || "127.0.0.1") + ":" + (settings.warpPort || 40000);
-
-  // 1. LEAK CHECK: If fallback policy is "direct", traffic fails open — this is an ACTIVE LEAK!
-  if (settings.fallbackPolicy === "direct") {
-    await handleTrafficLeak({
-      title: "SiteTunnel Security Warning: Traffic Leaking Direct",
-      message: `WARP proxy (${ep}) is unreachable and Fallback Policy is set to Direct. Traffic on "${domain || "tab"}" is connecting directly to the internet unproxied!`,
-      domain,
-      tabId,
-      reason: "direct_fallback_leak"
-    });
-    return;
-  }
-
-  // 2. FAIL-CLOSED: Traffic is safely blocked by 127.0.0.1:9 discard port.
-  // Set ambient badge indicator immediately so user is aware
-  await setExtensionBadge(proxyIsCurrentlyDown ? "down" : "connecting");
-
-  // 3. Mark down if continuous for 30s
-  if (proxyFailureStartTime === null) {
-    proxyFailureStartTime = Date.now();
-  }
-
-  if (proxyFailureTimer) return;
-
-  proxyFailureTimer = setTimeout(async () => {
-    proxyFailureTimer = null;
-    const currentSettings = cachedSettings || await getSettings();
-    if (!currentSettings.active) return;
-
-    const elapsed = Date.now() - (proxyFailureStartTime || 0);
-    if (elapsed >= 29000) {
-      const diag = await checkWarpStatus();
-      if (!diag || !diag.ok || !diag.warpActive) {
-        proxyIsCurrentlyDown = true;
-        await setExtensionBadge("down");
-      } else {
-        handleProxyRecovered();
-      }
-    }
-  }, 30000);
-}
-
-async function updateTabActionIcon(tabId, tabUrl, settings, isDark) {
-  if (!chrome.action) return;
-  const route = getTabProxyRoute(tabUrl, settings);
-  const imageDataMap = getRenderedImageData(route.isConnected, isDark);
-
-  if (tabId != null) {
-    await safeActionSetIcon({ tabId: tabId, imageData: imageDataMap });
-    await safeActionSetTitle({ tabId: tabId, title: route.title });
-  } else {
-    await safeActionSetIcon({ imageData: imageDataMap });
-    await safeActionSetTitle({ title: route.title });
-  }
-}
-
-async function updateAllTabIcons(forceDark) {
-  try {
-    const stored = await getSettings();
-    let isDark = forceDark;
-    if (typeof isDark !== "boolean") {
-      if (currentSystemIsDark !== null) {
-        isDark = currentSystemIsDark;
-      } else {
-        const storedTheme = await chrome.storage.local.get(["last_known_is_dark"]);
-        if (storedTheme && typeof storedTheme.last_known_is_dark === "boolean") {
-          isDark = storedTheme.last_known_is_dark;
-        } else {
-          isDark = false;
-        }
-      }
-    }
-    currentSystemIsDark = isDark;
-
-    if (chrome.action) {
-      const defaultGlobalData = getRenderedImageData(Boolean(stored.active), isDark);
-      await safeActionSetIcon({ imageData: defaultGlobalData });
-      const globalTitle = stored.active ? "SiteTunnel: Active (Cloudflare WARP)" : "SiteTunnel: Disconnected";
-      await safeActionSetTitle({ title: globalTitle });
-    }
-
-    if (chrome.tabs && chrome.tabs.query) {
-      const tabs = await chrome.tabs.query({});
-      for (const tab of tabs) {
-        if (tab && typeof tab.id === "number" && tab.id >= 0) {
-          await updateTabActionIcon(tab.id, tab.url, stored, isDark);
-        }
-      }
-    }
-
-    if (currentBadgeStatus !== "normal") {
-      await setExtensionBadge(currentBadgeStatus);
-    }
-  } catch (err) {
-    console.warn("SiteTunnel: Error updating tab icons:", err);
-  }
-}
-
-async function enableWebRtcLeakProtection() {
-  try {
-    if (chrome.privacy && chrome.privacy.network && chrome.privacy.network.webRTCIPHandlingPolicy) {
-      await chrome.privacy.network.webRTCIPHandlingPolicy.set({
-        value: "disable_non_proxied_udp"
-      });
-    }
-  } catch (_) {}
-}
-
-async function disableWebRtcLeakProtection() {
-  try {
-    if (chrome.privacy && chrome.privacy.network && chrome.privacy.network.webRTCIPHandlingPolicy) {
-      await chrome.privacy.network.webRTCIPHandlingPolicy.clear({});
-    }
-  } catch (_) {}
 }
 
 async function applyProxySettings(config, options = {}) {
   const setting = await chrome.proxy.settings.get({ incognito: false });
-  if (setting.levelOfControl === "controlled_by_other_extensions" || setting.levelOfControl === "not_controllable") {
-    throw new Error("Another extension or browser enterprise policy controls Chrome proxy settings.");
+  if (
+    setting.levelOfControl === "controlled_by_other_extensions" ||
+    setting.levelOfControl === "not_controllable"
+  ) {
+    throw new Error("Another extension or browser policy controls Chrome proxy settings.");
   }
 
-  let opts = {};
-  if (typeof options === "boolean") {
-    opts = { includeTestTrace: options };
-  } else if (options && typeof options === "object") {
-    opts = Object.assign({}, options);
-  }
-
-  if (typeof opts.activeTabIsRouted !== "boolean") {
-    const tabRouteInfo = await checkActiveTabRouting(config);
-    opts.activeTabIsRouted = tabRouteInfo.isRouted;
-    opts.activeTabIsExcluded = tabRouteInfo.isExcluded;
-  }
-  if (!Array.isArray(opts.dynamicDomains)) {
-    opts.dynamicDomains = getAllDiscoveredDomains();
+  const opts = { ...options };
+  if (!opts.includeTestTrace && !Array.isArray(opts.dynamicDomains)) {
+    opts.dynamicDomains = getActiveTabSubresourceDomains(config);
   }
 
   const pacData = buildPacScript(config, opts);
@@ -685,13 +498,65 @@ async function applyProxySettings(config, options = {}) {
   });
 }
 
+function schedulePacUpdate(delay = 150) {
+  if (pacUpdateTimer) clearTimeout(pacUpdateTimer);
+  pacUpdateTimer = setTimeout(async () => {
+    pacUpdateTimer = null;
+    try {
+      const stored = await getSettings();
+      if (stored.active) {
+        await applyProxySettings(stored);
+      }
+    } catch (err) {
+      console.warn("SiteTunnel: Scheduled PAC update failed:", err);
+    }
+  }, delay);
+}
+
+// ---------- WebRTC Protection ----------
+
+async function enableWebRtcLeakProtection() {
+  try {
+    if (chrome.privacy?.network?.webRTCIPHandlingPolicy) {
+      await chrome.privacy.network.webRTCIPHandlingPolicy.set({
+        value: "disable_non_proxied_udp"
+      });
+    }
+  } catch (_) {}
+}
+
+async function disableWebRtcLeakProtection() {
+  try {
+    if (chrome.privacy?.network?.webRTCIPHandlingPolicy) {
+      await chrome.privacy.network.webRTCIPHandlingPolicy.clear({});
+    }
+  } catch (_) {}
+}
+
+// ---------- Connect / Disconnect Lifecycle ----------
+
 async function connect(customConfig = null) {
   const stored = await getSettings();
   const config = Object.assign({}, stored, customConfig || {});
 
+  const ep = getActiveEndpoint(config);
+  if (!ep.host || !isValidProxyHost(ep.host)) {
+    throw new Error(
+      config.connectionMode === "warp"
+        ? "Invalid Cloudflare WARP local host."
+        : "No secure proxy selected. Scrape a free proxy or enter an HTTPS/SOCKS5 endpoint first."
+    );
+  }
+  if (!normalizeProtocol(ep.protocol)) {
+    throw new Error("Only HTTPS and SOCKS5 proxies are permitted. Plain HTTP is blocked.");
+  }
+
   const setting = await chrome.proxy.settings.get({ incognito: false });
-  if (setting.levelOfControl === "controlled_by_other_extensions" || setting.levelOfControl === "not_controllable") {
-    throw new Error("Another extension or browser enterprise policy controls Chrome proxy settings.");
+  if (
+    setting.levelOfControl === "controlled_by_other_extensions" ||
+    setting.levelOfControl === "not_controllable"
+  ) {
+    throw new Error("Another extension or browser policy controls Chrome proxy settings.");
   }
 
   if (!stored.hasPreviousProxyConfig) {
@@ -701,15 +566,34 @@ async function connect(customConfig = null) {
     });
   }
 
-  await initTabTracking(config);
-  await applyProxySettings(config, false);
+  // Sync xPrivacyGuard exclude IP BEFORE enabling Chrome PAC so proxy traffic bypasses Cloudflare Zero Trust
+  let bypassSync = null;
+  if (config.connectionMode === "proxy" && !isLoopbackHost(ep.host) && isValidIpv4(ep.host)) {
+    bypassSync = await syncBypassIp(ep.host, config);
+  } else {
+    bypassSync = await clearBypassIp(config);
+  }
+
+  await setHadRoutedTab(false);
+  await syncOpenTabsState({ ...config, active: true });
+  await applyProxySettings(config, {});
 
   if (config.webrtcProtection) {
     await enableWebRtcLeakProtection();
+  } else {
+    await disableWebRtcLeakProtection();
   }
 
   await chrome.storage.local.set({
     active: true,
+    connectionMode: config.connectionMode,
+    proxyHost: config.proxyHost,
+    proxyPort: config.proxyPort,
+    proxyProtocol: config.proxyProtocol,
+    proxyCountry: config.proxyCountry,
+    proxyCountryName: config.proxyCountryName,
+    proxyCity: config.proxyCity,
+    proxyLatencyMs: config.proxyLatencyMs,
     warpHost: config.warpHost,
     warpPort: config.warpPort,
     warpProtocol: config.warpProtocol,
@@ -717,435 +601,606 @@ async function connect(customConfig = null) {
     sites: config.sites,
     mode: config.mode,
     webrtcProtection: config.webrtcProtection,
-    tabRouting: config.tabRouting !== false,
+    tabRouting: config.tabRouting,
+    autoConnect: config.autoConnect,
+    autoDisconnectOnLastTabClose: config.autoDisconnectOnLastTabClose,
     connectedAt: Date.now()
   });
 
   proxyFailureStartTime = null;
-  if (proxyFailureTimer) { clearTimeout(proxyFailureTimer); proxyFailureTimer = null; }
   proxyIsCurrentlyDown = false;
   await setExtensionBadge("normal");
-
   await refreshCachedSettings();
-  chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+  await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
   await updateAllTabIcons();
-  return { ok: true, config };
+
+  return { ok: true, config, bypassSync };
 }
 
-async function disconnect() {
-  const stored = await getSettings();
-  if (stored.hasPreviousProxyConfig && stored.previousProxyConfig) {
-    try {
-      await chrome.proxy.settings.set({ value: stored.previousProxyConfig, scope: "regular" });
-    } catch (_) {
+async function disconnect(reason = "manual") {
+  if (disconnectInFlight) return { ok: true, alreadyDisconnecting: true };
+  disconnectInFlight = true;
+
+  try {
+    const stored = await getSettings();
+
+    if (stored.hasPreviousProxyConfig && stored.previousProxyConfig) {
+      try {
+        await chrome.proxy.settings.set({ value: stored.previousProxyConfig, scope: "regular" });
+      } catch (_) {
+        await chrome.proxy.settings.clear({ scope: "regular" });
+      }
+    } else {
       await chrome.proxy.settings.clear({ scope: "regular" });
     }
-  } else {
-    await chrome.proxy.settings.clear({ scope: "regular" });
+
+    routedTabUrls.clear();
+    tabDiscoveredDomains.clear();
+    await persistTabDiscoveredDomains();
+    await setHadRoutedTab(false);
+
+    proxyFailureStartTime = null;
+    proxyIsCurrentlyDown = false;
+    await setExtensionBadge("normal");
+    await disableWebRtcLeakProtection();
+
+    // Always clear the active proxy IP from xPrivacyGuard exclude lists so no stale IPs remain
+    const bypassSync = await clearBypassIp(stored);
+
+    await chrome.storage.local.set({
+      active: false,
+      connectedAt: null,
+      previousProxyConfig: null,
+      hasPreviousProxyConfig: false
+    });
+
+    await refreshCachedSettings();
+    await chrome.alarms.clear(ALARM_NAME);
+    await updateAllTabIcons();
+
+    return { ok: true, reason, bypassSync };
+  } finally {
+    disconnectInFlight = false;
   }
-
-  routedTabUrls.clear();
-  tabDiscoveredDomains.clear();
-  currentActiveTabId = null;
-  currentActiveTabIsRouted = false;
-  proxyFailureStartTime = null;
-  if (proxyFailureTimer) { clearTimeout(proxyFailureTimer); proxyFailureTimer = null; }
-  proxyIsCurrentlyDown = false;
-  await setExtensionBadge("normal");
-
-  await disableWebRtcLeakProtection();
-  await chrome.storage.local.set({
-    active: false,
-    previousProxyConfig: null,
-    hasPreviousProxyConfig: false
-  });
-
-  await refreshCachedSettings();
-  await chrome.alarms.clear(ALARM_NAME);
-  await updateAllTabIcons();
-  return { ok: true };
 }
 
-// Live end-to-end check of Cloudflare Zero Trust / WARP local proxy via cdn-cgi/trace
-async function checkWarpStatus() {
+async function maybeAutoDisconnectAfterTabChange(settings) {
+  if (!settings || !settings.active) return;
+  if (!settings.autoDisconnectOnLastTabClose) return;
+  if (settings.mode !== "include") return;
+
+  const { routedTabCount } = await syncOpenTabsState(settings);
+  const { hadRoutedTabSinceConnect } = await getSessionFlags();
+
+  if (routedTabCount === 0 && hadRoutedTabSinceConnect) {
+    await disconnect("last_routed_tab_closed");
+  } else {
+    // Still have other routed tabs open (or user hasn't opened one yet) — keep connected and refresh PAC
+    schedulePacUpdate(120);
+  }
+}
+
+async function maybeAutoConnectForUrl(url, settings) {
+  if (!settings || settings.active || !settings.autoConnect || autoConnectInFlight) return;
+  if (settings.mode !== "include") return;
+  if (!isUrlRouted(url, settings.sites, settings.mode)) return;
+
+  const ep = getActiveEndpoint(settings);
+  if (!ep.host || !isValidProxyHost(ep.host)) return;
+
+  autoConnectInFlight = true;
+  try {
+    await connect();
+  } catch (err) {
+    console.warn("SiteTunnel: Auto-connect failed:", err);
+  } finally {
+    autoConnectInFlight = false;
+  }
+}
+
+// ---------- Live Proxy Testing & Benchmarking ----------
+
+async function testEndpoint(endpoint, timeoutMs = 4500) {
   const stored = await getSettings();
   const before = await chrome.proxy.settings.get({ incognito: false });
+  const start = Date.now();
   let result = null;
 
   try {
-    // Configure temporary PAC routing www.cloudflare.com through local proxy
-    await applyProxySettings(stored, true);
-    await new Promise(r => setTimeout(r, 150));
+    await applyProxySettings(stored, {
+      includeTestTrace: true,
+      customEndpoint: endpoint
+    });
+    await new Promise((r) => setTimeout(r, 120));
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const resp = await fetch("https://www.cloudflare.com/cdn-cgi/trace?sitetunnel_diag=" + Date.now(), {
+      const resp = await fetch("https://www.cloudflare.com/cdn-cgi/trace?st=" + Date.now(), {
         cache: "no-store",
         signal: controller.signal
       });
-
-      if (!resp.ok) {
-        throw new Error("Cloudflare returned HTTP " + resp.status);
-      }
-
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const text = await resp.text();
-      const lines = text.split("\n");
+      const latencyMs = Math.max(1, Date.now() - start);
       const trace = {};
-      for (const line of lines) {
+      for (const line of text.split("\n")) {
         const idx = line.indexOf("=");
-        if (idx > -1) {
-          trace[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-        }
+        if (idx > -1) trace[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
       }
 
-      const isWarpOn = trace.warp === "on" || trace.warp === "plus";
-      const isGatewayOn = trace.gateway === "on";
-
+      const isWarpOn = trace.warp === "on" || trace.warp === "plus" || trace.gateway === "on";
       result = {
         ok: true,
-        warpActive: isWarpOn || isGatewayOn,
+        latencyMs,
+        ip: trace.ip || "unknown",
+        loc: trace.loc || "unknown",
+        colo: trace.colo || "unknown",
+        warpActive: isWarpOn,
         warpStatus: trace.warp || "off",
         gatewayStatus: trace.gateway || "off",
-        ip: trace.ip || "unknown",
-        colo: trace.colo || "unknown",
-        loc: trace.loc || "unknown",
+        protocol: endpoint.protocol,
+        host: endpoint.host,
+        port: endpoint.port,
+        mode: endpoint.mode || "proxy",
         ts: Date.now()
       };
-
-      await chrome.storage.local.set({ lastTestResult: result });
     } finally {
       clearTimeout(timer);
     }
   } catch (err) {
-    const errorMsg = String(err && err.message ? err.message : err);
+    const msg = String(err && err.message ? err.message : err);
     result = {
       ok: false,
-      error: errorMsg.includes("abort") || errorMsg.includes("timeout")
-        ? "Connection timed out connecting to local proxy at " + stored.warpHost + ":" + stored.warpPort + ". Check that Cloudflare WARP is running."
-        : "Failed to connect to local WARP proxy at " + stored.warpHost + ":" + stored.warpPort + ". (" + errorMsg + ")"
+      latencyMs: null,
+      protocol: endpoint.protocol,
+      host: endpoint.host,
+      port: endpoint.port,
+      mode: endpoint.mode || "proxy",
+      error:
+        msg.includes("abort") || msg.includes("timeout")
+          ? `Timed out reaching ${endpoint.protocol.toUpperCase()} ${endpoint.host}:${endpoint.port}`
+          : `Failed via ${endpoint.protocol.toUpperCase()} ${endpoint.host}:${endpoint.port} (${msg})`,
+      ts: Date.now()
     };
   } finally {
-    // Restore proxy state
     try {
       if (stored.active) {
-        await applyProxySettings(stored, false);
+        await applyProxySettings(stored, {});
+      } else if (before && before.value) {
+        await chrome.proxy.settings.set({ value: before.value, scope: "regular" });
       } else {
-        if (before && before.value) {
-          await chrome.proxy.settings.set({ value: before.value, scope: "regular" });
-        } else {
-          await chrome.proxy.settings.clear({ scope: "regular" });
-        }
+        await chrome.proxy.settings.clear({ scope: "regular" });
       }
-    } catch (restoreErr) {
-      console.warn("SiteTunnel: Error restoring proxy settings after test:", restoreErr);
-    }
+    } catch (_) {}
   }
 
   return result;
 }
 
-// Offscreen Document Setup for OS dark/light detection
+async function benchmarkTopProxies(limit = 8, autoSelectFastest = true) {
+  if (benchmarkInFlight) {
+    return { ok: false, error: "A proxy benchmark is already running." };
+  }
+  benchmarkInFlight = true;
+
+  try {
+    const stored = await getSettings();
+    let pool = Array.isArray(stored.scrapedProxies) ? [...stored.scrapedProxies] : [];
+    if (pool.length === 0) {
+      const scraped = await scrapeFreeProxies({
+        regions: stored.selectedRegions,
+        protocolFilter: stored.scraperProtocolFilter
+      });
+      pool = scraped.proxies;
+    }
+
+    const count = Math.min(Math.max(1, Number(limit) || 8), pool.length, 15);
+    const tested = [];
+
+    for (let i = 0; i < count; i++) {
+      const p = pool[i];
+      const res = await testEndpoint(
+        { mode: "proxy", protocol: p.protocol, host: p.host, port: p.port },
+        3500
+      );
+      const updated = {
+        ...p,
+        verified: Boolean(res.ok),
+        latencyMs: res.ok ? res.latencyMs : null,
+        verifiedIp: res.ok ? res.ip : null,
+        verifiedLoc: res.ok ? res.loc : null,
+        lastTestedAt: Date.now()
+      };
+      pool[i] = updated;
+      tested.push(updated);
+    }
+
+    // Sort verified fastest-first, then untested by rankScore, then failed last
+    pool.sort((a, b) => {
+      if (a.verified && !b.verified) return -1;
+      if (!a.verified && b.verified) return 1;
+      if (a.verified && b.verified) return (a.latencyMs ?? 99999) - (b.latencyMs ?? 99999);
+      const aFailed = a.lastTestedAt && !a.verified;
+      const bFailed = b.lastTestedAt && !b.verified;
+      if (aFailed && !bFailed) return 1;
+      if (!aFailed && bFailed) return -1;
+      return (b.rankScore || 0) - (a.rankScore || 0);
+    });
+
+    const working = pool.filter((p) => p.verified);
+    const savePayload = { scrapedProxies: pool };
+
+    let selected = null;
+    if (autoSelectFastest && working.length > 0) {
+      selected = working[0];
+      savePayload.connectionMode = "proxy";
+      savePayload.proxyHost = selected.host;
+      savePayload.proxyPort = selected.port;
+      savePayload.proxyProtocol = selected.protocol;
+      savePayload.proxyCountry = selected.country;
+      savePayload.proxyCountryName = selected.countryName;
+      savePayload.proxyCity = selected.city || "";
+      savePayload.proxyLatencyMs = selected.latencyMs;
+    }
+
+    await chrome.storage.local.set(savePayload);
+    await refreshCachedSettings();
+
+    // If currently connected in proxy mode and we auto-selected a new proxy, update bypass IP + PAC live
+    if (stored.active && selected) {
+      const fresh = await getSettings();
+      await syncBypassIp(selected.host, fresh);
+      await applyProxySettings(fresh, {});
+      await updateAllTabIcons();
+    }
+
+    return {
+      ok: true,
+      testedCount: tested.length,
+      workingCount: working.length,
+      fastest: selected,
+      proxies: pool
+    };
+  } finally {
+    benchmarkInFlight = false;
+  }
+}
+
+// ---------- Action Icons & Badges ----------
+
+function safeActionSetIcon(details) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.action?.setIcon) return resolve(false);
+      chrome.action.setIcon(details, () => resolve(!chrome.runtime.lastError));
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+function safeActionSetTitle(details) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.action?.setTitle) return resolve(false);
+      chrome.action.setTitle(details, () => resolve(!chrome.runtime.lastError));
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+function safeGetTab(tabId) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.tabs?.get) return resolve(null);
+      chrome.tabs.get(tabId, (tab) => resolve(chrome.runtime.lastError ? null : tab));
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+async function setExtensionBadge(status) {
+  if (!chrome.action) return;
+  currentBadgeStatus = status;
+  try {
+    if (status === "leak") {
+      await chrome.action.setBadgeText({ text: "LEAK" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#DC2626" });
+    } else if (status === "down") {
+      await chrome.action.setBadgeText({ text: "ERR" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#EF4444" });
+    } else if (status === "connecting") {
+      await chrome.action.setBadgeText({ text: "!" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#F59E0B" });
+    } else {
+      await chrome.action.setBadgeText({ text: "" });
+    }
+  } catch (_) {}
+}
+
+function getTabRouteInfo(tabUrl, settings) {
+  if (!settings?.active) {
+    return { isConnected: false, title: "SiteTunnel: Disconnected" };
+  }
+  const ep = getActiveEndpoint(settings);
+  if (tabUrl && isUrlRouted(tabUrl, settings.sites, settings.mode)) {
+    return {
+      isConnected: true,
+      title: `SiteTunnel: Routed via ${ep.label}`
+    };
+  }
+  return {
+    isConnected: false,
+    title: "SiteTunnel: Direct (not in include list)"
+  };
+}
+
+async function updateTabActionIcon(tabId, tabUrl, settings, isDark) {
+  if (!chrome.action) return;
+  const info = getTabRouteInfo(tabUrl, settings);
+  const imageData = getRenderedImageData(info.isConnected, isDark);
+  if (tabId != null) {
+    await safeActionSetIcon({ tabId, imageData });
+    await safeActionSetTitle({ tabId, title: info.title });
+  } else {
+    await safeActionSetIcon({ imageData });
+    await safeActionSetTitle({ title: info.title });
+  }
+}
+
+async function updateAllTabIcons(forceDark) {
+  try {
+    const stored = await getSettings();
+    let isDark = typeof forceDark === "boolean" ? forceDark : currentSystemIsDark;
+    if (typeof isDark !== "boolean") {
+      const theme = await chrome.storage.local.get(["last_known_is_dark"]);
+      isDark = typeof theme.last_known_is_dark === "boolean" ? theme.last_known_is_dark : true;
+    }
+    currentSystemIsDark = isDark;
+
+    const ep = getActiveEndpoint(stored);
+    await safeActionSetIcon({ imageData: getRenderedImageData(stored.active, isDark) });
+    await safeActionSetTitle({
+      title: stored.active ? `SiteTunnel: Connected (${ep.label})` : "SiteTunnel: Disconnected"
+    });
+
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (tab && typeof tab.id === "number" && tab.id >= 0) {
+        await updateTabActionIcon(tab.id, tab.url, stored, isDark);
+      }
+    }
+
+    if (currentBadgeStatus !== "normal") {
+      await setExtensionBadge(currentBadgeStatus);
+    }
+  } catch (_) {}
+}
+
+// ---------- Offscreen Theme Detection ----------
+
 let creatingOffscreenPromise = null;
 async function setupOffscreenDocument() {
   try {
     if (!chrome.offscreen) return;
-    if (chrome.offscreen.hasDocument) {
-      if (await chrome.offscreen.hasDocument()) return;
-    } else if (chrome.runtime.getContexts) {
-      const contexts = await chrome.runtime.getContexts({
-        contextTypes: ['OFFSCREEN_DOCUMENT'],
-        documentUrls: [chrome.runtime.getURL('offscreen.html')]
-      });
-      if (contexts && contexts.length > 0) return;
-    }
-
+    if (chrome.offscreen.hasDocument && (await chrome.offscreen.hasDocument())) return;
     if (creatingOffscreenPromise) {
       await creatingOffscreenPromise;
       return;
     }
-
     creatingOffscreenPromise = chrome.offscreen.createDocument({
-      url: 'offscreen.html',
-      reasons: ['MATCH_MEDIA'],
-      justification: 'Detect system dark or light mode to update toolbar icon'
+      url: "offscreen.html",
+      reasons: ["MATCH_MEDIA"],
+      justification: "Detect system dark or light mode for toolbar icon contrast"
     });
     await creatingOffscreenPromise;
   } catch (err) {
-    if (!String(err).includes('already exists')) {
-      console.warn('SiteTunnel: Offscreen document error:', err);
+    if (!String(err).includes("already exists")) {
+      console.warn("SiteTunnel: Offscreen setup error:", err);
     }
   } finally {
     creatingOffscreenPromise = null;
   }
 }
 
-// Tab navigation listeners
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  const currentUrl = (tab && tab.url) || changeInfo.url;
-  if (changeInfo.status === "loading" && currentUrl) {
-    const stored = cachedSettings || await getSettings();
-    if (stored.active && stored.tabRouting !== false) {
-      const isRouted = isUrlRouted(currentUrl, stored.sites, stored.mode);
-      if (isRouted) {
-        routedTabUrls.set(tabId, currentUrl);
-      } else {
-        routedTabUrls.delete(tabId);
-        tabDiscoveredDomains.delete(tabId);
-      }
-      if (tabId === currentActiveTabId && currentActiveTabIsRouted !== isRouted) {
-        currentActiveTabIsRouted = isRouted;
-        await applyProxySettings(stored);
+// ---------- Tab & Subresource Listeners ----------
+
+async function recordSubresourceHost(tabId, reqHost, settings) {
+  if (!reqHost || isProtectedNonRoutedHost(reqHost, settings.sites)) return;
+  let set = tabDiscoveredDomains.get(tabId);
+  if (!set) {
+    set = new Set();
+    tabDiscoveredDomains.set(tabId, set);
+  }
+  if (!set.has(reqHost)) {
+    set.add(reqHost);
+    persistTabDiscoveredDomains();
+    schedulePacUpdate(120);
+
+    // Also remember under the tab's listed site (capped at 40 domains per site)
+    const tabInfo = routedTabUrls.get(tabId);
+    if (tabInfo?.site) {
+      const map = { ...(settings.siteLearnedDomains || {}) };
+      const existing = Array.isArray(map[tabInfo.site]) ? map[tabInfo.site] : [];
+      if (!existing.includes(reqHost)) {
+        map[tabInfo.site] = [...existing, reqHost].slice(-40);
+        chrome.storage.local.set({ siteLearnedDomains: map }).catch(() => {});
+        if (cachedSettings) cachedSettings.siteLearnedDomains = map;
       }
     }
   }
+}
 
-  if (changeInfo.status === "complete" || changeInfo.url) {
-    const stored = cachedSettings || await getSettings();
-    await updateTabActionIcon(tabId, currentUrl, stored, currentSystemIsDark ?? false);
-  }
-});
-
-chrome.tabs.onActivated.addListener(async (activeInfo) => {
+chrome.webNavigation?.onBeforeNavigate?.addListener(async (details) => {
   try {
-    currentActiveTabId = activeInfo.tabId;
-    const stored = cachedSettings || await getSettings();
-    if (stored.active && stored.tabRouting !== false) {
-      await applyProxySettings(stored);
-    }
-    const tab = await safeGetTab(activeInfo.tabId);
-    if (tab && tab.id != null) {
-      await updateTabActionIcon(tab.id, tab.url, stored, currentSystemIsDark ?? false);
+    const stored = cachedSettings || (await getSettings());
+
+    if (details.frameId === 0) {
+      // Main frame navigation
+      if (!stored.active && stored.autoConnect) {
+        await maybeAutoConnectForUrl(details.url, stored);
+        return;
+      }
+      if (!stored.active) return;
+
+      const matchedSite = getMatchedSiteForUrl(details.url, stored.sites);
+      const routed = stored.mode === "include" ? Boolean(matchedSite) : !matchedSite;
+
+      if (routed) {
+        routedTabUrls.set(details.tabId, { url: details.url, site: matchedSite || "" });
+        await setHadRoutedTab(true);
+        await applyProxySettings(stored, {});
+      } else {
+        routedTabUrls.delete(details.tabId);
+        tabDiscoveredDomains.delete(details.tabId);
+        await maybeAutoDisconnectAfterTabChange(stored);
+      }
+    } else if (stored.active && stored.tabRouting && routedTabUrls.has(details.tabId)) {
+      // Subframe inside a routed tab — immediately capture its host before requests fire
+      try {
+        const host = normalizeHost(new URL(details.url).hostname);
+        if (host) await recordSubresourceHost(details.tabId, host, stored);
+      } catch (_) {}
     }
   } catch (_) {}
 });
 
-if (chrome.windows && chrome.windows.onFocusChanged) {
-  chrome.windows.onFocusChanged.addListener(async (windowId) => {
-    if (windowId === chrome.windows.WINDOW_ID_NONE) return;
-    try {
-      const stored = cachedSettings || await getSettings();
-      if (stored.active && stored.tabRouting !== false) {
-        await applyProxySettings(stored);
-      }
-    } catch (_) {}
-  });
-}
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  const currentUrl = (tab && tab.url) || changeInfo.url;
+  if (!currentUrl) return;
 
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  routedTabUrls.delete(tabId);
-  tabDiscoveredDomains.delete(tabId);
-  if (tabId === currentActiveTabId) {
-    currentActiveTabId = null;
-    currentActiveTabIsRouted = false;
-    const stored = cachedSettings || await getSettings();
-    if (stored.active && stored.tabRouting !== false) {
-      schedulePacUpdate(100);
-    }
-  }
-});
+  try {
+    const stored = cachedSettings || (await getSettings());
 
-if (chrome.webNavigation && chrome.webNavigation.onBeforeNavigate) {
-  chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
-    if (details.frameId !== 0) return; // Only main document
-    try {
-      const stored = cachedSettings || await getSettings();
-      if (!stored.active || stored.tabRouting === false) return;
-
-      const isRouted = isUrlRouted(details.url, stored.sites, stored.mode);
-      if (isRouted) {
-        routedTabUrls.set(details.tabId, details.url);
-      } else {
-        routedTabUrls.delete(details.tabId);
-        tabDiscoveredDomains.delete(details.tabId);
-      }
-
-      if (details.tabId === currentActiveTabId) {
-        if (currentActiveTabIsRouted !== isRouted) {
-          currentActiveTabIsRouted = isRouted;
-          await applyProxySettings(stored);
-        }
-      }
-    } catch (_) {}
-  });
-}
-
-if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
-  chrome.webRequest.onBeforeRequest.addListener(
-    (details) => {
-      if (details.tabId < 0) return;
-      try {
-        const settings = cachedSettings;
-        if (!settings || !settings.active || settings.tabRouting === false) return;
-        if (settings.mode !== "include") return;
-
-        let isFromRoutedTab = routedTabUrls.has(details.tabId);
-        let initiatorIsRouted = false;
-
-        if (!isFromRoutedTab && details.initiator) {
-          try {
-            const initHost = new URL(details.initiator).hostname;
-            initiatorIsRouted = isHostRouted(initHost, settings.sites, settings.mode);
-          } catch (_) {}
-        }
-
-        if (isFromRoutedTab || initiatorIsRouted) {
-          try {
-            const reqUrl = new URL(details.url);
-            if (["http:", "https:", "ws:", "wss:"].includes(reqUrl.protocol) && reqUrl.hostname && reqUrl.hostname.includes(".")) {
-              const host = normalizeHost(reqUrl.hostname);
-              if (host) {
-                let domainSet = tabDiscoveredDomains.get(details.tabId);
-                if (!domainSet) {
-                  domainSet = new Set();
-                  tabDiscoveredDomains.set(details.tabId, domainSet);
-                }
-                if (!domainSet.has(host)) {
-                  domainSet.add(host);
-                  // If current active tab is not currently routed, update PAC so background tab subresources route properly
-                  if (!currentActiveTabIsRouted) {
-                    schedulePacUpdate(300);
-                  }
-                }
-              }
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
-    },
-    { urls: ["<all_urls>"] }
-  );
-}
-
-// Web Navigation Error Handler: Fires when main page navigation fails on a VPN-routed tab
-if (chrome.webNavigation && chrome.webNavigation.onErrorOccurred) {
-  chrome.webNavigation.onErrorOccurred.addListener(async (details) => {
-    if (details.frameId !== 0) return; // Main frame document only
-    try {
-      const settings = cachedSettings || await getSettings();
-      if (!settings.active) return;
-
-      const isRouted = await checkTabSupposedToBeRouted(details.tabId, details.url, settings);
-      if (!isRouted) return;
-
-      const err = String(details.error || "");
-      if (isNetworkFailureError(err)) {
-        let domain = "";
-        try { domain = new URL(details.url).hostname; } catch (_) {}
-        await handleConnectionFailure({
-          domain: domain,
-          tabId: details.tabId,
-          error: err,
-          type: "navigation"
-        });
-      }
-    } catch (_) {}
-  });
-}
-
-// Web Request Success Handler: Confirms active proxy recovery when traffic flows through routed tab
-if (chrome.webRequest && chrome.webRequest.onCompleted) {
-  chrome.webRequest.onCompleted.addListener(
-    (details) => {
-      if (details.tabId < 0) return;
-      try {
-        const settings = cachedSettings;
-        if (!settings || !settings.active) return;
-
-        let isRoutedTab = false;
-        if (settings.tabRouting !== false && (routedTabUrls.has(details.tabId) || (details.tabId === currentActiveTabId && currentActiveTabIsRouted))) {
-          isRoutedTab = true;
-        } else if (details.url && isUrlRouted(details.url, settings.sites, settings.mode)) {
-          isRoutedTab = true;
-        }
-
-        if (isRoutedTab) {
-          handleProxyRecovered();
-        }
-      } catch (_) {}
-    },
-    { urls: ["<all_urls>"] }
-  );
-}
-
-// Web Request Error Handler: Catches subresource and API failures in VPN-routed tabs
-if (chrome.webRequest && chrome.webRequest.onErrorOccurred) {
-  chrome.webRequest.onErrorOccurred.addListener(
-    async (details) => {
-      if (details.tabId < 0) return;
-      try {
-        const settings = cachedSettings || await getSettings();
-        if (!settings.active) return;
-
-        const isRouted = await checkTabSupposedToBeRouted(details.tabId, details.url, settings);
-        if (!isRouted) return;
-
-        const err = String(details.error || "");
-        if (isNetworkFailureError(err)) {
-          let domain = "";
-          try { domain = new URL(details.url).hostname; } catch (_) {}
-
-          const isProxyErr = err.includes("ERR_PROXY") || err.includes("ERR_SOCKS") || err.includes("ERR_TUNNEL") || err.includes("ERR_CONNECTION_REFUSED");
-          if (details.type === "main_frame" || isProxyErr) {
-            await handleConnectionFailure({
-              domain: domain,
-              tabId: details.tabId,
-              error: err,
-              type: details.type || "subresource"
-            });
+    if (changeInfo.url || changeInfo.status === "loading") {
+      if (!stored.active && stored.autoConnect) {
+        await maybeAutoConnectForUrl(currentUrl, stored);
+      } else if (stored.active) {
+        const matchedSite = getMatchedSiteForUrl(currentUrl, stored.sites);
+        const routed = stored.mode === "include" ? Boolean(matchedSite) : !matchedSite;
+        if (routed) {
+          routedTabUrls.set(tabId, { url: currentUrl, site: matchedSite || "" });
+          await setHadRoutedTab(true);
+          schedulePacUpdate(120);
+        } else {
+          const wasRouted = routedTabUrls.has(tabId);
+          routedTabUrls.delete(tabId);
+          tabDiscoveredDomains.delete(tabId);
+          if (wasRouted) {
+            await maybeAutoDisconnectAfterTabChange(stored);
           }
         }
-      } catch (_) {}
-    },
-    { urls: ["<all_urls>"] }
-  );
-}
+      }
+    }
 
-// Proxy Subsystem Error Handler: Catches low-level Chromium proxy setup or connection drops
-if (chrome.proxy && chrome.proxy.onProxyError) {
-  chrome.proxy.onProxyError.addListener(async (details) => {
-    try {
-      const settings = cachedSettings || await getSettings();
-      if (!settings.active) return;
+    if (changeInfo.status === "complete" || changeInfo.url) {
+      await updateTabActionIcon(tabId, currentUrl, stored, currentSystemIsDark);
+    }
+  } catch (_) {}
+});
 
-      const activeTab = await safeGetActiveTab();
-      const isRouted = activeTab && (await checkTabSupposedToBeRouted(activeTab.id, activeTab.url, settings));
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  try {
+    const stored = cachedSettings || (await getSettings());
+    const tab = await safeGetTab(activeInfo.tabId);
+    if (tab && tab.id != null) {
+      await updateTabActionIcon(tab.id, tab.url, stored, currentSystemIsDark);
+    }
+  } catch (_) {}
+});
 
-      if (isRouted || routedTabUrls.size > 0) {
-        let domain = "";
-        if (activeTab && activeTab.url) {
-          try { domain = new URL(activeTab.url).hostname; } catch (_) {}
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  try {
+    routedTabUrls.delete(tabId);
+    tabDiscoveredDomains.delete(tabId);
+    nonRoutedTabHosts.delete(tabId);
+    const stored = cachedSettings || (await getSettings());
+    if (stored.active) {
+      await maybeAutoDisconnectAfterTabChange(stored);
+    }
+  } catch (_) {}
+});
+
+chrome.webRequest?.onBeforeRequest?.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    const settings = cachedSettings;
+    if (!settings || !settings.active || !settings.tabRouting) return;
+    if (settings.mode !== "include") return;
+
+    let fromRoutedTab = routedTabUrls.has(details.tabId);
+    if (!fromRoutedTab && details.initiator) {
+      try {
+        const initHost = normalizeHost(new URL(details.initiator).hostname);
+        if (initHost && getMatchedSite(initHost, settings.sites)) {
+          fromRoutedTab = true;
         }
-        await handleConnectionFailure({
-          domain: domain,
-          tabId: activeTab ? activeTab.id : null,
-          error: details.error || "proxy_error",
-          type: "proxy"
-        });
-      }
-    } catch (_) {}
-  });
-}
+      } catch (_) {}
+    }
 
-// Proxy Settings Change Handler: Detects if another extension or system policy hijacks proxy settings
-if (chrome.proxy && chrome.proxy.settings && chrome.proxy.settings.onChange) {
-  chrome.proxy.settings.onChange.addListener(async (details) => {
+    if (!fromRoutedTab) return;
+
     try {
-      const settings = cachedSettings || await getSettings();
-      if (!settings.active) return;
-      if (details.levelOfControl !== "controlled_by_this_extension") {
-        await handleTrafficLeak({
-          title: "SiteTunnel Security Warning: Proxy Control Lost",
-          message: "Another extension or system policy changed Chrome proxy settings. Traffic on protected tabs is no longer proxied!",
-          reason: "proxy_control_lost"
-        });
+      const reqUrl = new URL(details.url);
+      if (["http:", "https:", "ws:", "wss:"].includes(reqUrl.protocol) && reqUrl.hostname?.includes(".")) {
+        const host = normalizeHost(reqUrl.hostname);
+        if (host) {
+          recordSubresourceHost(details.tabId, host, settings);
+        }
       }
     } catch (_) {}
-  });
-}
+  },
+  { urls: ["<all_urls>"] }
+);
 
-// Runtime message handler
+chrome.webRequest?.onCompleted?.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    const settings = cachedSettings;
+    if (!settings || !settings.active) return;
+    if (routedTabUrls.has(details.tabId) && currentBadgeStatus !== "normal") {
+      proxyFailureStartTime = null;
+      proxyIsCurrentlyDown = false;
+      setExtensionBadge("normal");
+    }
+  },
+  { urls: ["<all_urls>"] }
+);
+
+chrome.proxy?.onProxyError?.addListener(async () => {
+  try {
+    const settings = cachedSettings || (await getSettings());
+    if (!settings.active || routedTabUrls.size === 0) return;
+    if (settings.fallbackPolicy === "direct") {
+      await setExtensionBadge("leak");
+      return;
+    }
+    if (!proxyFailureStartTime) proxyFailureStartTime = Date.now();
+    const elapsed = Date.now() - proxyFailureStartTime;
+    if (elapsed >= 20000) {
+      proxyIsCurrentlyDown = true;
+      await setExtensionBadge("down");
+    } else {
+      await setExtensionBadge("connecting");
+    }
+  } catch (_) {}
+});
+
+chrome.proxy?.settings?.onChange?.addListener(async (details) => {
+  try {
+    const settings = cachedSettings || (await getSettings());
+    if (!settings.active) return;
+    if (details.levelOfControl !== "controlled_by_this_extension") {
+      await setExtensionBadge("leak");
+    }
+  } catch (_) {}
+});
+
+// ---------- Message Handler ----------
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
@@ -1158,127 +1213,280 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (msgType === "updateIcon" || msgType === "THEME_CHANGED" || msgType === "UPDATE_THEME_ICON") {
         if (typeof message.isDarkMode === "boolean") {
           currentSystemIsDark = message.isDarkMode;
-          try { await chrome.storage.local.set({ last_known_is_dark: message.isDarkMode }); } catch (_) {}
+          await chrome.storage.local.set({ last_known_is_dark: message.isDarkMode });
           await updateAllTabIcons(message.isDarkMode);
         }
-        sendResponse({ success: true });
+        sendResponse({ ok: true });
         return;
       }
 
-      if (message.type === "GET_STATE") {
+      if (msgType === "GET_STATE") {
         const stored = await getSettings();
+        await syncOpenTabsState(stored);
         const setting = await chrome.proxy.settings.get({ incognito: false });
-        const discoveredCount = getAllDiscoveredDomains().length;
+        const { hadRoutedTabSinceConnect } = await getSessionFlags();
+        const activeSubresources = getActiveTabSubresourceDomains(stored);
+
         sendResponse({
           ok: true,
-          active: stored.active,
-          warpHost: stored.warpHost,
-          warpPort: stored.warpPort,
-          warpProtocol: stored.warpProtocol,
-          fallbackPolicy: stored.fallbackPolicy,
-          sites: stored.sites,
-          mode: stored.mode,
-          webrtcProtection: stored.webrtcProtection,
-          tabRouting: stored.tabRouting,
-          discoveredCount: discoveredCount,
-          activeTabIsRouted: currentActiveTabIsRouted,
-          connectedAt: stored.connectedAt,
-          lastTestResult: stored.lastTestResult,
+          ...stored,
+          regionsCatalog: REGION_CATALOG,
+          routedTabCount: routedTabUrls.size,
+          hadRoutedTabSinceConnect,
+          discoveredCount: activeSubresources.length,
           levelOfControl: setting.levelOfControl,
-          proxyIsCurrentlyDown: proxyIsCurrentlyDown,
-          currentBadgeStatus: currentBadgeStatus
+          proxyIsCurrentlyDown,
+          currentBadgeStatus,
+          benchmarkInFlight
         });
         return;
       }
 
-      if (message.type === "CONNECT") {
-        const res = await connect(message.config);
+      if (msgType === "CONNECT") {
+        const res = await connect(message.config || null);
         sendResponse(res);
         return;
       }
 
-      if (message.type === "DISCONNECT") {
-        const res = await disconnect();
+      if (msgType === "DISCONNECT") {
+        const res = await disconnect("manual");
         sendResponse(res);
         return;
       }
 
-      if (message.type === "CHECK_WARP_STATUS") {
-        const res = await checkWarpStatus();
-        sendResponse(res);
-        return;
-      }
+      if (msgType === "SCRAPE_PROXIES") {
+        const stored = await getSettings();
+        const regions = sanitizeRegions(message.regions || stored.selectedRegions);
+        const protocolFilter = ["all", "socks5", "https"].includes(message.protocolFilter)
+          ? message.protocolFilter
+          : stored.scraperProtocolFilter;
 
-      if (message.type === "SAVE_WARP_CONFIG") {
-        const host = (typeof message.warpHost === "string" && message.warpHost.trim()) ? message.warpHost.trim() : "127.0.0.1";
-        const port = Number(message.warpPort);
-        if (!Number.isInteger(port) || port < 1 || port > 65535) {
-          throw new Error("Port must be a valid number between 1 and 65535.");
-        }
-        const protocol = ["socks5", "http", "auto"].includes(message.warpProtocol) ? message.warpProtocol : "socks5";
-        const fallback = ["fail-closed", "direct"].includes(message.fallbackPolicy) ? message.fallbackPolicy : "fail-closed";
-        const webrtc = typeof message.webrtcProtection === "boolean" ? message.webrtcProtection : true;
-        const tabRouting = typeof message.tabRouting === "boolean" ? message.tabRouting : true;
-
-        const saveObj = {
-          warpHost: host,
-          warpPort: port,
-          warpProtocol: protocol,
-          fallbackPolicy: fallback,
-          webrtcProtection: webrtc,
-          tabRouting: tabRouting
+        const scraped = await scrapeFreeProxies({ regions, protocolFilter });
+        const update = {
+          selectedRegions: regions,
+          scraperProtocolFilter: protocolFilter,
+          scrapedProxies: scraped.proxies,
+          lastScrapedAt: scraped.scrapedAt
         };
 
-        await chrome.storage.local.set(saveObj);
-
-        await refreshCachedSettings();
-        const stored = await getSettings();
-        if (stored.active) {
-          await applyProxySettings(stored, false);
-          if (webrtc) await enableWebRtcLeakProtection();
-          else await disableWebRtcLeakProtection();
+        // If user has no proxy selected yet, pre-select the top candidate
+        if (!stored.proxyHost && scraped.proxies.length > 0) {
+          const top = scraped.proxies[0];
+          update.proxyHost = top.host;
+          update.proxyPort = top.port;
+          update.proxyProtocol = top.protocol;
+          update.proxyCountry = top.country;
+          update.proxyCountryName = top.countryName;
+          update.proxyCity = top.city || "";
+          update.proxyLatencyMs = top.latencyMs;
         }
 
-        await updateAllTabIcons();
-        sendResponse({ ok: true, stored });
+        await chrome.storage.local.set(update);
+        await refreshCachedSettings();
+        sendResponse(scraped);
         return;
       }
 
-      if (message.type === "SAVE_RULES") {
+      if (msgType === "BENCHMARK_PROXIES") {
+        const res = await benchmarkTopProxies(
+          message.limit || 8,
+          message.autoSelectFastest !== false
+        );
+        sendResponse(res);
+        return;
+      }
+
+      if (msgType === "SELECT_PROXY") {
+        const proto = normalizeProtocol(message.protocol);
+        if (!proto) {
+          throw new Error("Only HTTPS and SOCKS5 proxies are allowed. Plain HTTP is blocked.");
+        }
+        const host = String(message.host || "").trim();
+        const port = Number(message.port);
+        if (!isValidProxyHost(host)) throw new Error("Invalid proxy host address.");
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          throw new Error("Port must be between 1 and 65535.");
+        }
+
+        const stored = await getSettings();
+        await chrome.storage.local.set({
+          connectionMode: "proxy",
+          proxyHost: host,
+          proxyPort: port,
+          proxyProtocol: proto,
+          proxyCountry: message.country || "",
+          proxyCountryName: message.countryName || "",
+          proxyCity: message.city || "",
+          proxyLatencyMs: Number.isFinite(Number(message.latencyMs)) ? Number(message.latencyMs) : null
+        });
+
+        await refreshCachedSettings();
+        const fresh = await getSettings();
+        let bypassSync = null;
+        if (fresh.active) {
+          bypassSync = await syncBypassIp(host, fresh);
+          await applyProxySettings(fresh, {});
+          await updateAllTabIcons();
+        }
+        sendResponse({ ok: true, stored: fresh, bypassSync });
+        return;
+      }
+
+      if (msgType === "SET_CONNECTION_MODE") {
+        const mode = message.connectionMode === "warp" ? "warp" : "proxy";
+        await chrome.storage.local.set({ connectionMode: mode });
+        await refreshCachedSettings();
+        const fresh = await getSettings();
+        if (fresh.active) {
+          const ep = getActiveEndpoint(fresh);
+          if (mode === "proxy" && isValidIpv4(ep.host) && !isLoopbackHost(ep.host)) {
+            await syncBypassIp(ep.host, fresh);
+          } else {
+            await clearBypassIp(fresh);
+          }
+          await applyProxySettings(fresh, {});
+          await updateAllTabIcons();
+        }
+        sendResponse({ ok: true, connectionMode: mode });
+        return;
+      }
+
+      if (msgType === "TEST_ACTIVE_PROXY") {
+        const stored = await getSettings();
+        const ep = message.endpoint || getActiveEndpoint(stored);
+        if (!ep.host || !isValidProxyHost(ep.host)) {
+          throw new Error("No valid proxy endpoint configured to test.");
+        }
+        if (!normalizeProtocol(ep.protocol)) {
+          throw new Error("Only HTTPS and SOCKS5 proxies can be tested.");
+        }
+        const res = await testEndpoint(ep, 5000);
+        await chrome.storage.local.set({ lastTestResult: res });
+        sendResponse(res);
+        return;
+      }
+
+      if (msgType === "SAVE_WARP_CONFIG") {
+        const host = typeof message.warpHost === "string" && message.warpHost.trim() ? message.warpHost.trim() : "127.0.0.1";
+        const port = Number(message.warpPort);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          throw new Error("Port must be between 1 and 65535.");
+        }
+        const protocol = normalizeProtocol(message.warpProtocol) || "socks5";
+        await chrome.storage.local.set({
+          warpHost: host,
+          warpPort: port,
+          warpProtocol: protocol
+        });
+        await refreshCachedSettings();
+        const fresh = await getSettings();
+        if (fresh.active && fresh.connectionMode === "warp") {
+          await applyProxySettings(fresh, {});
+        }
+        sendResponse({ ok: true, stored: fresh });
+        return;
+      }
+
+      if (msgType === "SAVE_SAFETY_SETTINGS") {
+        const update = {};
+        if (["fail-closed", "direct"].includes(message.fallbackPolicy)) {
+          update.fallbackPolicy = message.fallbackPolicy;
+        }
+        if (typeof message.webrtcProtection === "boolean") {
+          update.webrtcProtection = message.webrtcProtection;
+        }
+        if (typeof message.autoConnect === "boolean") {
+          update.autoConnect = message.autoConnect;
+        }
+        if (typeof message.autoDisconnectOnLastTabClose === "boolean") {
+          update.autoDisconnectOnLastTabClose = message.autoDisconnectOnLastTabClose;
+        }
+        if (typeof message.tabRouting === "boolean") {
+          update.tabRouting = message.tabRouting;
+        }
+
+        await chrome.storage.local.set(update);
+        await refreshCachedSettings();
+        const fresh = await getSettings();
+        if (fresh.active) {
+          await applyProxySettings(fresh, {});
+          if (fresh.webrtcProtection) await enableWebRtcLeakProtection();
+          else await disableWebRtcLeakProtection();
+        }
+        await updateAllTabIcons();
+        sendResponse({ ok: true, stored: fresh });
+        return;
+      }
+
+      if (msgType === "SAVE_RULES") {
         const sites = normalizeSites(message.sites);
-        const mode = message.mode === "include" ? "include" : "exclude";
+        const mode = message.mode === "exclude" ? "exclude" : "include";
         const saveObj = { sites, mode };
         if (typeof message.tabRouting === "boolean") {
           saveObj.tabRouting = message.tabRouting;
         }
         await chrome.storage.local.set(saveObj);
-
         await refreshCachedSettings();
-        const stored = await getSettings();
-        await initTabTracking(stored);
-        if (stored.active) {
-          await applyProxySettings(stored, false);
+        const fresh = await getSettings();
+        await syncOpenTabsState(fresh);
+        if (fresh.active) {
+          await applyProxySettings(fresh, {});
         }
-
         await updateAllTabIcons();
-        sendResponse({ ok: true, sites, mode, tabRouting: stored.tabRouting, active: stored.active });
+        sendResponse({ ok: true, sites, mode, tabRouting: fresh.tabRouting, active: fresh.active });
         return;
       }
 
-      if (message.type === "SAVE_TAB_ROUTING") {
-        const tabRouting = Boolean(message.tabRouting);
-        await chrome.storage.local.set({ tabRouting });
+      if (msgType === "SAVE_XPG_SYNC") {
+        const update = {
+          xpgLocalSyncEnabled: Boolean(message.xpgLocalSyncEnabled),
+          xpgLocalSyncUrl:
+            typeof message.xpgLocalSyncUrl === "string" && message.xpgLocalSyncUrl.trim()
+              ? message.xpgLocalSyncUrl.trim()
+              : DEFAULT_LOCAL_SYNC_URL,
+          xpgLocalSyncToken: typeof message.xpgLocalSyncToken === "string" ? message.xpgLocalSyncToken.trim() : "",
+          xpgChromeEnabled: Boolean(message.xpgChromeEnabled),
+          xpgChromeExtId: typeof message.xpgChromeExtId === "string" ? message.xpgChromeExtId.trim() : "",
+          cfSyncEnabled: Boolean(message.cfSyncEnabled),
+          cfAccountId: typeof message.cfAccountId === "string" ? message.cfAccountId.trim() : "",
+          cfApiToken: typeof message.cfApiToken === "string" ? message.cfApiToken.trim() : ""
+        };
+        await chrome.storage.local.set(update);
         await refreshCachedSettings();
-        const stored = await getSettings();
-        if (stored.active) {
-          await applyProxySettings(stored, false);
-        }
-        await updateAllTabIcons();
-        sendResponse({ ok: true, tabRouting });
+        const fresh = await getSettings();
+        sendResponse({ ok: true, stored: fresh });
         return;
       }
 
-      sendResponse({ ok: false, error: "Unknown message type: " + message.type });
+      if (msgType === "CLEAR_SUBRESOURCE_CACHE") {
+        tabDiscoveredDomains.clear();
+        await chrome.storage.session.remove(["tabDiscoveredDomains"]).catch(() => {});
+        const fresh = await getSettings();
+        if (fresh.active) await applyProxySettings(fresh, {});
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msgType === "SYNC_XPG_NOW") {
+        const fresh = await getSettings();
+        const ep = getActiveEndpoint(fresh);
+        const targetIp =
+          fresh.active && fresh.connectionMode === "proxy" && isValidIpv4(ep.host) && !isLoopbackHost(ep.host)
+            ? ep.host
+            : "";
+        const res = await syncBypassIp(targetIp, fresh);
+        sendResponse({ ok: true, bypassSync: res });
+        return;
+      }
+
+      if (msgType === "CLEAR_XPG_NOW") {
+        const fresh = await getSettings();
+        const res = await clearBypassIp(fresh);
+        sendResponse({ ok: true, bypassSync: res });
+        return;
+      }
+
+      sendResponse({ ok: false, error: `Unknown message type: ${msgType}` });
     } catch (err) {
       sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
     }
@@ -1287,92 +1495,101 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-// Periodic alarm handler: re-asserts PAC if active to handle any browser drops
+// ---------- Periodic Alarm ----------
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === ALARM_NAME) {
+  if (alarm.name !== ALARM_NAME) return;
+  try {
     const stored = await getSettings();
-    if (stored.active) {
-      try {
-        await applyProxySettings(stored, false);
-      } catch (_) {}
+    if (!stored.active) return;
 
-      // Verify proxy settings haven't been hijacked by another extension or policy
-      try {
-        const currentSetting = await chrome.proxy.settings.get({ incognito: false });
-        if (currentSetting.levelOfControl !== "controlled_by_this_extension") {
-          await handleTrafficLeak({
-            title: "SiteTunnel Security Warning: Proxy Control Lost",
-            message: "Another extension or policy took over Chrome proxy settings. Protected tabs are not proxied!",
-            reason: "proxy_hijacked_alarm"
-          });
-        }
-      } catch (_) {}
+    await syncOpenTabsState(stored);
+    await maybeAutoDisconnectAfterTabChange(stored);
 
-      // Fail-safe periodic health check when routed tabs are active
-      if (routedTabUrls.size > 0 || currentActiveTabIsRouted) {
-        try {
-          const res = await checkWarpStatus();
-          if (res && (!res.ok || !res.warpActive)) {
-            const activeTab = await safeGetActiveTab();
-            let domain = "";
-            if (activeTab && activeTab.url) {
-              try { domain = new URL(activeTab.url).hostname; } catch (_) {}
-            }
-            await handleConnectionFailure({
-              domain: domain,
-              tabId: activeTab ? activeTab.id : null,
-              error: res.error || "Cloudflare WARP client is disconnected or paused on Windows.",
-              type: "alarm_health_check"
-            });
-          } else if (res && res.ok && res.warpActive) {
-            handleProxyRecovered();
-          }
-        } catch (_) {}
-      }
+    const after = await getSettings();
+    if (!after.active) return;
+
+    await applyProxySettings(after, {});
+
+    const currentSetting = await chrome.proxy.settings.get({ incognito: false });
+    if (currentSetting.levelOfControl !== "controlled_by_this_extension") {
+      await setExtensionBadge("leak");
     }
-  }
+  } catch (_) {}
 });
 
-// Initialization
+// ---------- Initialization & Startup ----------
+
 (async () => {
   try {
+    await hydrateSessionDomains();
     const stored = await refreshCachedSettings();
-    await initTabTracking(stored);
-    chrome.storage.local.get(["last_known_is_dark"], (res) => {
-      if (res && typeof res.last_known_is_dark === "boolean") {
-        currentSystemIsDark = res.last_known_is_dark;
-        updateAllTabIcons(res.last_known_is_dark);
-      } else {
-        updateAllTabIcons(false);
-      }
-      setupOffscreenDocument();
-    });
+    await syncOpenTabsState(stored);
+    const theme = await chrome.storage.local.get(["last_known_is_dark"]);
+    currentSystemIsDark = typeof theme.last_known_is_dark === "boolean" ? theme.last_known_is_dark : true;
+    await updateAllTabIcons(currentSystemIsDark);
+    await setupOffscreenDocument();
   } catch (_) {
     setupOffscreenDocument();
   }
 })();
 
-chrome.runtime.onInstalled.addListener(async () => {
-  setupOffscreenDocument();
+chrome.runtime.onInstalled.addListener(async (details) => {
+  await setupOffscreenDocument();
   try {
-    const existing = await chrome.storage.local.get(["mode"]);
-    if (!existing.mode) {
-      await chrome.storage.local.set({ mode: "exclude" });
+    const existing = await chrome.storage.local.get([
+      "mode",
+      "autoConnect",
+      "autoDisconnectOnLastTabClose",
+      "connectionMode",
+      "selectedRegions",
+      "xpgLocalSyncEnabled"
+    ]);
+    const defaultsToSet = {};
+    // Force safe Include-Only default on install or v1->v2 upgrade
+    if (details.reason === "install" || !existing.mode) {
+      defaultsToSet.mode = "include";
+    }
+    if (typeof existing.autoConnect !== "boolean") {
+      defaultsToSet.autoConnect = false;
+    }
+    if (typeof existing.autoDisconnectOnLastTabClose !== "boolean") {
+      defaultsToSet.autoDisconnectOnLastTabClose = true;
+    }
+    if (!existing.connectionMode) {
+      defaultsToSet.connectionMode = "proxy";
+    }
+    if (!Array.isArray(existing.selectedRegions) || existing.selectedRegions.length === 0) {
+      defaultsToSet.selectedRegions = [...DEFAULT_REGION_CODES];
+    }
+    if (typeof existing.xpgLocalSyncEnabled !== "boolean") {
+      defaultsToSet.xpgLocalSyncEnabled = true;
+    }
+    if (Object.keys(defaultsToSet).length > 0) {
+      await chrome.storage.local.set(defaultsToSet);
     }
   } catch (_) {}
+
   const stored = await refreshCachedSettings();
-  await initTabTracking(stored);
-  updateAllTabIcons();
+  await syncOpenTabsState(stored);
+  await updateAllTabIcons();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  setupOffscreenDocument();
+  await setupOffscreenDocument();
   const stored = await refreshCachedSettings();
-  await initTabTracking(stored);
-  updateAllTabIcons();
+
+  // Safety: never auto-connect on browser startup unless user explicitly enabled autoConnect
+  if (stored.active && !stored.autoConnect) {
+    await disconnect("startup_safety");
+    return;
+  }
+
+  await syncOpenTabsState(stored);
+  await updateAllTabIcons();
   if (stored.active) {
     try {
-      await applyProxySettings(stored, false);
+      await applyProxySettings(stored, {});
       if (stored.webrtcProtection) await enableWebRtcLeakProtection();
     } catch (_) {}
   }

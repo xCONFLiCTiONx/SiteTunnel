@@ -1,116 +1,47 @@
-# SiteTunnel - Cloudflare Zero Trust & WARP Router
+# SiteTunnel
 
-A Chrome Manifest V3 extension designed to route selected website traffic through the **Cloudflare Zero Trust / Cloudflare One WARP desktop client** running in **Local Proxy Mode** on Windows.
+**SiteTunnel** is a Manifest V3 Chrome extension for routing selected website tabs through verified **SOCKS5** and **HTTPS** proxies (with optional **Cloudflare Local Proxy** support), built around strict **Include-Only** tab isolation, automatic disconnect on last tab close, and automatic **xPrivacyGuard** exclude-IP synchronization.
 
-Instead of tunneling your entire computer's network traffic through WARP, SiteTunnel gives you fine-grained, per-domain routing directly in your browser. All other computer applications (games, Slack, system services) and unlisted websites continue using your direct internet connection.
+## Key Features
 
----
+- **Secure Protocols Only**: Supports **SOCKS5** and **HTTPS (TLS)** proxies. Unencrypted plain HTTP (`PROXY`) and SOCKS4 proxies are strictly blocked across scraping, manual entry, testing, and PAC generation.
+- **Live Free Proxy Scraper & Auto-Benchmark**: Fetches freshly checked SOCKS5/HTTPS proxies from privacy-friendly regions (Singapore, Sweden, Switzerland, Netherlands, Iceland, Norway, New Zealand, Germany, Canada, Japan), scores them by uptime/latency/anonymity, and benchmarks live connectivity through Chrome to pick the fastest working endpoint.
+- **Strict Include-Only Tab Isolation (Default)**: Only listed websites and subresources loaded inside their tabs (CDNs, media hosts, APIs, iframes) are routed through the proxy. Unrelated background tabs, localhost, LAN ranges, and the proxy server itself always stay Direct.
+- **Safe Lifecycle**:
+  - **Manual Connect by Default**: Never auto-connects on browser startup or navigation unless you explicitly enable **Auto-Connect** in Settings.
+  - **Auto-Disconnect on Last Tab Close**: Scans all open Chrome windows whenever a tab closes or navigates away. Stays connected while any listed tab remains open, and completely disconnects (plus clears the excluded IP) the moment the last listed tab closes.
+  - **Fail-Closed Killswitch + WebRTC Leak Protection**: Routes failed proxy connections to discard port `127.0.0.1:9` instead of leaking direct, and sets Chrome's WebRTC policy to `disable_non_proxied_udp` while connected.
+- **xPrivacyGuard & Cloudflare Exclude Auto-Sync**:
+  - Automatically excludes **only the single active proxy IP (`/32`)** so Cloudflare Zero Trust / xPrivacyGuard does not double-tunnel your proxy traffic.
+  - Switching proxies replaces the previous IP immediately; disconnecting removes it completely so stale IPs never accumulate.
+  - Supports **xPrivacyGuard Windows** (`http://127.0.0.1:47910/api/sitetunnel-bypass`), optional **Cloudflare Zero Trust Split Tunnel Exclude** (covering Windows WARP and Android), and **1-Click Copy `IP/32`** for manual use.
+- **Optional Cloudflare Local Proxy Mode**: Keeps full support for `127.0.0.1:40000` (`SOCKS5`) whenever you prefer routing selected tabs through your local Cloudflare WARP client.
 
-## Why Local Proxy Mode?
+## How the Proxy List Is Sourced & Ranked
 
-Connecting your browser to random public proxies is dangerous: public proxy operators can log metadata, intercept unencrypted traffic, or perform man-in-the-middle attacks.
+SiteTunnel does **not** hardcode static proxy IPs. Every time you click **Scrape Fresh Proxies** or **Find Fastest**, [`lib/scraper.js`](lib/scraper.js) fetches live JSON feeds directly from public, continuously updated GitHub-backed proxy repositories via **jsDelivr CDN** (with automatic fallback to `raw.githubusercontent.com` if jsDelivr is unreachable):
 
-Cloudflare officially supports **Local Proxy Mode** in desktop WARP clients. When enabled:
-- Cloudflare WARP exposes a local listener on your PC (default: `127.0.0.1:40000`, SOCKS5 / HTTP).
-- Only applications configured to communicate with this local port route through Cloudflare Zero Trust.
-- Your computer does not use a system-wide VPN virtual network interface.
-- SiteTunnel compiles your domain rules into a native Chromium PAC script, dynamically routing target sites through your local WARP listener.
+1. **Proxifly Free Proxy List** (updated every ~5 minutes):
+   - `proxifly/free-proxy-list` — `proxies/protocols/socks5/data.json`
+   - `proxifly/free-proxy-list` — `proxies/protocols/https/data.json`
+2. **Vakhov Fresh Proxy List** (includes check history, uptime ratio, and latency):
+   - `vakhov/fresh-proxy-list` — `proxylist.json` (filtered strictly to entries with `socks5=1` or `ssl=1`)
 
----
+> Note: Feed domains (`cdn.jsdelivr.net`, `raw.githubusercontent.com`, `api.cloudflare.com`) are always kept Direct in the PAC script so scraping and sync work reliably even behind strict DNS filters (such as AdGuard Home or Cloudflare Zero Trust).
 
-## Features
+### Filtering & Scoring Pipeline
 
-- **Local WARP Integration:** Connects directly to `127.0.0.1:40000` (or any custom port) via SOCKS5 or HTTP.
-- **Whole-Tab Tunneling (All Tab Traffic Included):** When a target site is open in a tab, ALL traffic in that tab (including external APIs, third-party CDNs, fonts, auth providers, and embedded subresources) is routed through Cloudflare WARP so nothing in the tab bypasses the proxy.
-- **Per-Domain Routing (Exclude & Include Modes):**
-  - **Exclude mode (default):** All web traffic routes through Cloudflare Zero Trust *except* specified bypass domains.
-  - **Include mode:** Only target domains and their subdomains route through Cloudflare Zero Trust; all other sites connect directly.
-- **1-Click Current Site Toggle:** Toggle any open tab into or out of WARP routing directly from the extension popup.
-- **Fail-Closed Killswitch Protection:** When configured for *Fail-Closed*, if the local WARP proxy drops offline, SiteTunnel drops traffic to protected sites rather than leaking cleartext data to the open internet.
-- **Fail-Safe Health Monitoring & Ambient Badges:** Monitors proxy health in real-time. If WARP is down or unreachable, traffic to routed sites remains safely blocked by the fail-safe. Non-intrusive ambient toolbar badges (`!`, `ERR`, `LEAK`) keep you informed at a glance without interrupting your workflow with intrusive notifications.
-- **Real-Time Cloudflare Diagnostic Verification:** Tests live end-to-end connectivity against `https://www.cloudflare.com/cdn-cgi/trace` through the local proxy, reporting exit IP, Cloudflare colocation data center (`colo`), and WARP status (`warp=on` / `gateway=on`).
-- **WebRTC IP Leak Protection:** Automatically configures Chromium's `disable_non_proxied_udp` policy while connected to prevent WebRTC STUN/TURN queries from leaking your real direct IP.
-- **Dark/Light Mode Dynamic Icons:** Toolbar icon reflects both dark/light mode and tab connection state in real time.
+1. **Strict Protocol & IP Validation**: Rejects any plain `http`, `socks4`, invalid port, loopback, private LAN (RFC1918), or link-local IP.
+2. **Region Filtering**: Keeps only proxies whose geolocation country code matches your selected region chips (defaults to `SG`, `SE`, `CH`, `NL`, `IS`, `NO`, `NZ`, `DE`, `CA`, `JP`).
+3. **Deduplication & Ranking**: Deduplicates by `protocol://ip:port` and computes a rank score based on:
+   - Protocol (`HTTPS` / `SOCKS5`)
+   - Anonymity level (`elite` > `anonymous` > `standard`)
+   - Historical uptime percentage (`checks_up / total`)
+   - Reported response latency (`delay`)
+   - Multi-source corroboration (appearing in more than one feed)
+4. **Live Verification / Benchmark**: When you click **Test** or **Find Fastest / Benchmark Top 10**, SiteTunnel temporarily applies a fail-closed test PAC routing only `www.cloudflare.com/cdn-cgi/trace` through the candidate proxy (temporarily bypassing its IP in xPrivacyGuard Windows if enabled), measures actual round-trip latency in milliseconds, verifies the real exit IP/country, and restores your previous proxy state immediately.
 
----
+## Installation (Unpacked)
 
-## Setup Guide for Windows
-
-### Step 1: Enable Local Proxy Mode in Cloudflare WARP
-
-#### Option A: Via the Cloudflare WARP Windows UI
-1. Open Cloudflare WARP from your Windows taskbar system tray.
-2. Click the **Gear icon (⚙️)** → select **Preferences**.
-3. Go to the **Advanced** tab and click **Configure Proxy**.
-4. Enable the local proxy and set the listening port to `40000`.
-5. Select **Local Proxy** mode in WARP's client mode settings.
-6. Ensure the main WARP toggle switch is **Connected (ON)**.
-
-#### Option B: Via Windows PowerShell / Command Prompt
-Run the following commands in PowerShell:
-```powershell
-warp-cli mode proxy
-warp-cli proxy port 40000
-warp-cli connect
-```
-*(On older versions of the client, use `warp-cli set-mode proxy` and `warp-cli set-proxy-port 40000`)*.
-
----
-
-### Step 2: Install SiteTunnel in Chrome
-
-1. Clone or extract this repository to your computer.
-2. Open Chrome and navigate to `chrome://extensions`.
-3. Enable **Developer mode** (toggle in top right).
-4. Click **Load unpacked** and select the `SiteTunnel` folder.
-5. Click the SiteTunnel extension icon in your Chrome toolbar.
-6. Click **Test WARP** to confirm live communication with `127.0.0.1:40000`.
-7. Add your target domains and click **Connect**.
-
----
-
-## How It Works (PAC Script Architecture)
-
-SiteTunnel manages proxy routing using Chromium's native Proxy Auto-Config (PAC) engine:
-
-```javascript
-function FindProxyForURL(url, host) {
-  if (!host) return "DIRECT";
-  host = String(host).toLowerCase();
-
-  var sites = ["example.com", "my-target-site.net"];
-  var matched = false;
-  for (var i = 0; i < sites.length; i++) {
-    var s = sites[i];
-    if (host === s || host === 'www.' + s || host.indexOf('.' + s, host.length - s.length - 1) !== -1) {
-      matched = true;
-      break;
-    }
-  }
-
-  // SOCKS5 to local WARP listener, failing closed to port 9 if WARP drops
-  return matched ? "SOCKS5 127.0.0.1:40000; SOCKS 127.0.0.1:40000; PROXY 127.0.0.1:9" : "DIRECT";
-}
-```
-
----
-
-## Three Important Considerations
-
-1. **Protocol Compatibility:** Cloudflare WARP's local proxy listener operates on SOCKS5 and HTTP. SiteTunnel defaults to `SOCKS5 127.0.0.1:40000; SOCKS 127.0.0.1:40000`, with configurable HTTP and Auto fallback modes.
-2. **Fail-Closed vs Direct Fallback:** By default, SiteTunnel enables **Fail-Closed (Killswitch)**. If WARP is closed or drops, routed sites fail closed (`ERR_PROXY_CONNECTION_FAILED`) to prevent accidental IP leaks. You can switch this to *Permit Direct Fallback* in Settings if you prefer continuous connectivity.
-3. **Whole-Tab Traffic & Subresource Routing:** SiteTunnel features **Whole-Tab Tunneling**: when a tab matches your routing rules, all network requests originating from that tab (external APIs, scripts, stylesheets, CDNs, WebSockets, and auth redirects) route through Cloudflare WARP. Dynamically discovered subresource domains are preserved so background requests continue to route through the proxy even when switching tabs.
-
----
-
-## Sources & Documentation
-
-- [Cloudflare WARP Client Modes](https://developers.cloudflare.com/warp-client/warp-modes/)
-- [Cloudflare One Client Modes](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/)
-- [Chromium Proxy API Reference](https://developer.chrome.com/docs/extensions/reference/api/proxy)
-
----
-
-## License
-
-GNU GPL version 3. See [LICENSE](LICENSE). The prior MIT contributor notice is retained in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+1. Run `.\.build.ps1` to deploy the extension to `%LOCALAPPDATA%\xExtensions\SiteTunnel`.
+2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked** -> select `%LOCALAPPDATA%\xExtensions\SiteTunnel`.
