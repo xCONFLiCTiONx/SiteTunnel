@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "SiteTunnel - Tab-Scoped Secure Proxy Router",
+  "name": "SiteTunnel",
   "version": "2.0.0",
   "description": "Route selected website tabs through scraped SOCKS5/HTTPS proxies or Cloudflare Local Proxy with strict include-only isolation, auto-disconnect, and xPrivacyGuard exclude sync.",
   "permissions": [
