@@ -1,48 +1,76 @@
 # SiteTunnel
 
-**SiteTunnel** is a Manifest V3 Chrome extension for routing selected website tabs through verified **SOCKS5** and **HTTPS** proxies (with optional **Cloudflare Local Proxy** support), built around strict **Include-Only** tab isolation, automatic disconnect on last tab close, and automatic **xPrivacyGuard** exclude-IP synchronization.
+**SiteTunnel is a Chrome extension that routes only your chosen website tabs through verified SOCKS5 or HTTPS proxies — or a local Cloudflare WARP proxy — without affecting the rest of your browser.**
+
+Instead of forcing every tab and background app through a full-device VPN or trusting sketchy plain-HTTP proxies, SiteTunnel gives you strict tab-scoped isolation, live proxy scraping and speed benchmarking, a fail-closed kill switch, automatic disconnect when your last listed tab closes, and automatic IP bypass sync with xPrivacyGuard.
+
+---
+
+## Why SiteTunnel?
+
+- **Full-system VPNs route everything** — slowing down unrelated tabs, local network tools, and streaming apps when you only need a proxy for one or two sites.
+- **Static proxy lists die quickly** — manually hunting for working SOCKS5/HTTPS endpoints and testing latency wastes time.
+- **Unencrypted proxies and leaks expose your traffic** — plain HTTP proxies, WebRTC leaks, and fail-open fallbacks can silently reveal your real IP.
+- **SiteTunnel isolates only what you choose** — it routes listed tabs (and their subresources) through verified encrypted or SOCKS5 proxies, fails closed on drop, and disconnects cleanly the moment you close your last listed tab.
+
+---
 
 ## Key Features
 
-- **Secure Protocols Only**: Supports **SOCKS5** and **HTTPS (TLS)** proxies. Unencrypted plain HTTP (`PROXY`) and SOCKS4 proxies are strictly blocked across scraping, manual entry, testing, and PAC generation.
-- **Live Free Proxy Scraper & Auto-Benchmark**: Fetches freshly checked SOCKS5/HTTPS proxies from privacy-friendly regions (Singapore, Sweden, Switzerland, Netherlands, Iceland, Norway, New Zealand, Germany, Canada, Japan), scores them by uptime/latency/anonymity, and benchmarks live connectivity through Chrome to pick the fastest working endpoint.
-- **Strict Include-Only Tab Isolation (Default)**: Only listed websites and subresources loaded inside their tabs (CDNs, media hosts, APIs, iframes) are routed through the proxy. Unrelated background tabs, localhost, LAN ranges, and the proxy server itself always stay Direct.
-- **Safe Lifecycle**:
-  - **Manual Connect by Default**: Never auto-connects on browser startup or navigation unless you explicitly enable **Auto-Connect** in Settings.
-  - **Auto-Disconnect on Last Tab Close**: Scans all open Chrome windows whenever a tab closes or navigates away. Stays connected while any listed tab remains open, and completely disconnects (plus clears the excluded IP) the moment the last listed tab closes.
-  - **Fail-Closed Killswitch + WebRTC Leak Protection**: Routes failed proxy connections to discard port `127.0.0.1:9` instead of leaking direct, and sets Chrome's WebRTC policy to `disable_non_proxied_udp` while connected.
-  - **On-Connect Proxy Rank Check**: Once every time you connect (never polling continuously), checks your selected proxy against the live feeds and warns you (with a 1-click **Switch** button, or optional automatic switch in Settings) if its rank dropped, uptime fell below 65%, or it dropped off the live feeds.
-- **xPrivacyGuard & Cloudflare Exclude Auto-Sync**:
-  - Automatically excludes **only the single active proxy IP (`/32`)** so Cloudflare Zero Trust / xPrivacyGuard does not double-tunnel your proxy traffic.
-  - Switching proxies replaces the previous IP immediately; disconnecting removes it completely so stale IPs never accumulate.
-  - Supports **xPrivacyGuard Windows** (`http://127.0.0.1:47910/api/sitetunnel-bypass`), optional **Cloudflare Zero Trust Split Tunnel Exclude** (covering Windows WARP and Android), and **1-Click Copy `IP/32`** for manual use.
-- **Optional Cloudflare Local Proxy Mode**: Keeps full support for `127.0.0.1:40000` (`SOCKS5`) whenever you prefer routing selected tabs through your local Cloudflare WARP client.
+- **Strict Include-Only Tab Isolation** — Routes only your selected websites and subresources loaded inside those tabs (CDNs, media hosts, APIs, iframes). Unrelated tabs, `localhost`, LAN ranges, and infrastructure hosts always stay Direct.
+- **Live Proxy Scraper & Speed Benchmark** — Fetches freshly checked SOCKS5 and HTTPS proxies from privacy-friendly regions (SG, SE, CH, NL, IS, NO, NZ, DE, CA, JP), scores them by uptime, latency, and anonymity, and benchmarks live round-trip speed to pick the fastest working endpoint.
+- **Secure Protocols Only** — Strictly enforces **SOCKS5** and **HTTPS (TLS)** proxies; unencrypted plain HTTP and SOCKS4 proxies are blocked across scraping, manual entry, testing, and PAC routing.
+- **Fail-Closed Kill Switch & WebRTC Protection** — Routes failed proxy connections to a discard blackhole (`127.0.0.1:9`) instead of leaking direct, and locks Chrome's WebRTC policy to `disable_non_proxied_udp` while connected.
+- **Safe Lifecycle & On-Connect Rank Check** — Stays disconnected by default until you connect, automatically disconnects when the last listed tab closes, and checks your active proxy's live rank on connect with a one-click **Switch** prompt if quality drops.
+- **xPrivacyGuard & Cloudflare Local Support** — Automatically syncs only the active proxy IP (`/32`) to xPrivacyGuard Windows or Cloudflare Zero Trust Split Tunnel Exclude to avoid double-tunneling, and also supports routing through a local Cloudflare WARP SOCKS5 proxy (`127.0.0.1:40000`).
+
+---
+
+## How It Works
+
+1. **Include Your Sites** — Open any website you want tunneled, click the SiteTunnel toolbar icon, and press **+ Include Site**.
+2. **Pick or Benchmark a Proxy** — Click **Fastest** to scrape and benchmark top SOCKS5/HTTPS proxies across your selected regions, pick a custom endpoint, or switch to **Cloudflare Local** mode.
+3. **Connect with Tab Isolation** — Press **Connect**; SiteTunnel activates fail-closed PAC routing for your included tabs, enables WebRTC leak protection, and syncs the proxy IP bypass if enabled.
+4. **Automatic Clean Teardown** — When you close your last included tab (or click **Disconnect**), SiteTunnel automatically disconnects, restores direct routing, and clears the temporary excluded IP.
+
+---
+
+## Privacy & Security
+
+- **No Plain HTTP or SOCKS4** — Rejects unencrypted HTTP and legacy SOCKS4 proxies, plus private LAN/loopback IPs, at every stage.
+- **Fail-Closed by Default** — If an active proxy goes down, listed tabs fail closed rather than silently falling back to your direct IP.
+- **WebRTC Leak Guard** — Prevents non-proxied UDP WebRTC candidates from exposing your local or public IP while connected.
+- **Local-First & Auditable** — All settings, site rules, and credentials stay in local Chrome storage with zero telemetry; licensed under GPL-3.0.
+
+---
+
+## How It Compares
+
+| Capability | Typical Browser Proxy Extensions | SiteTunnel |
+|---|---|---|
+| **Routing Scope** | All browser traffic or leaky domain-only rules | Strict tab-scoped Include-Only + subresource capture |
+| **Proxy Freshness** | Stale hardcoded lists or paid lock-in | Live multi-feed SOCKS5/HTTPS scraper + real latency benchmark |
+| **Leak & Drop Safety** | Often fails open to your direct IP | Fail-closed kill switch + WebRTC UDP lock + auto-disconnect |
+| **VPN Coexistence** | Double-tunnels with desktop VPNs | Auto-syncs single active `/32` proxy bypass with xPrivacyGuard |
+
+---
 
 ## How the Proxy List Is Sourced & Ranked
 
-SiteTunnel does **not** hardcode static proxy IPs. Every time you click **Scrape Fresh Proxies** or **Find Fastest**, [`lib/scraper.js`](lib/scraper.js) fetches live JSON feeds directly from public, continuously updated GitHub-backed proxy repositories via **jsDelivr CDN** (with automatic fallback to `raw.githubusercontent.com` if jsDelivr is unreachable):
+SiteTunnel does not hardcode static proxy IPs. When you click **Scrape Fresh Proxies** or **Fastest**, `lib/scraper.js` fetches live JSON feeds from public, continuously updated GitHub-backed proxy lists via jsDelivr CDN (with fallback to `raw.githubusercontent.com`):
 
-1. **Proxifly Free Proxy List** (updated every ~5 minutes):
-   - `proxifly/free-proxy-list` — `proxies/protocols/socks5/data.json`
-   - `proxifly/free-proxy-list` — `proxies/protocols/https/data.json`
-2. **Vakhov Fresh Proxy List** (includes check history, uptime ratio, and latency):
-   - `vakhov/fresh-proxy-list` — `proxylist.json` (filtered strictly to entries with `socks5=1` or `ssl=1`)
+1. **Proxifly Free Proxy List** (`socks5` and `https` feeds)
+2. **Vakhov Fresh Proxy List** (filtered strictly to `socks5=1` or `ssl=1` with uptime and latency history)
 
-> Note: Feed domains (`cdn.jsdelivr.net`, `raw.githubusercontent.com`, `api.cloudflare.com`) are always kept Direct in the PAC script so scraping and sync work reliably even behind strict DNS filters (such as AdGuard Home or Cloudflare Zero Trust).
+Feed domains (`cdn.jsdelivr.net`, `raw.githubusercontent.com`, `api.cloudflare.com`) stay Direct in the PAC script so scraping and bypass sync remain reliable. Candidates are validated for protocol and public IP, filtered by your chosen regions, deduplicated, ranked by anonymity/uptime/latency/corroboration, and optionally live-benchmarked against `www.cloudflare.com/cdn-cgi/trace`.
 
-### Filtering & Scoring Pipeline
+## Installation
 
-1. **Strict Protocol & IP Validation**: Rejects any plain `http`, `socks4`, invalid port, loopback, private LAN (RFC1918), or link-local IP.
-2. **Region Filtering**: Keeps only proxies whose geolocation country code matches your selected region chips (defaults to `SG`, `SE`, `CH`, `NL`, `IS`, `NO`, `NZ`, `DE`, `CA`, `JP`).
-3. **Deduplication & Ranking**: Deduplicates by `protocol://ip:port` and computes a rank score based on:
-   - Protocol (`HTTPS` / `SOCKS5`)
-   - Anonymity level (`elite` > `anonymous` > `standard`)
-   - Historical uptime percentage (`checks_up / total`)
-   - Reported response latency (`delay`)
-   - Multi-source corroboration (appearing in more than one feed)
-4. **Live Verification / Benchmark**: When you click **Test** or **Find Fastest / Benchmark Top 10**, SiteTunnel temporarily applies a fail-closed test PAC routing only `www.cloudflare.com/cdn-cgi/trace` through the candidate proxy (temporarily bypassing its IP in xPrivacyGuard Windows if enabled), measures actual round-trip latency in milliseconds, verifies the real exit IP/country, and restores your previous proxy state immediately.
+1. Run `.\.build.ps1` to package and deploy the extension to `%LOCALAPPDATA%\xExtensions\SiteTunnel`.
+2. Open Chrome and navigate to `chrome://extensions/`.
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and select `%LOCALAPPDATA%\xExtensions\SiteTunnel` (or the repository root).
 
-## Installation (Unpacked)
+## License
 
-1. Run `.\.build.ps1` to deploy the extension to `%LOCALAPPDATA%\xExtensions\SiteTunnel`.
-2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked** -> select `%LOCALAPPDATA%\xExtensions\SiteTunnel`.
+Licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for details.
